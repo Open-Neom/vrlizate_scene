@@ -92,17 +92,24 @@ abstract final class LatheGeometry {
     }
     final indices = <int>[];
     for (var i = 0; i < n - 1; i++) {
+      final lowerRadius = profile[i].x;
+      final upperRadius = profile[i + 1].x;
+      final hasSurface = lowerRadius > 1e-9 || upperRadius > 1e-9;
+      if (!hasSurface) continue;
       for (var s = 0; s < segments; s++) {
         final a = i * ring + s;
         final b = a + 1;
         final c = a + ring;
         final d = c + 1;
-        // Skip degenerate triangles at the axis.
-        if (profile[i].x > 1e-9 || profile[i + 1].x > 1e-9) {
+        // The two vertices on a ring coincide when its radius is zero.
+        if (lowerRadius != 0) {
           indices
             ..add(a)
             ..add(b)
-            ..add(c)
+            ..add(c);
+        }
+        if (upperRadius != 0) {
+          indices
             ..add(b)
             ..add(d)
             ..add(c);
