@@ -104,6 +104,69 @@ void main() {
       expect(res, isNull);
       expect(grabber.isGrabbing, isFalse);
     });
+
+    test(
+      'resolveGrabTarget maps a child grab handle to its giant 3D panel root while preserving scale',
+      () {
+        final rig = StereoHeadRig(eyeCenter: vm.Vector3(0, 1.6, 0));
+        final panelRoot = Node(
+          name: 'vr_library_root',
+          localTransform: vm.Matrix4.translationValues(0, 1.67, -2.9)
+            ..scaleByVector3(vm.Vector3.all(0.88)),
+        );
+        final grabHandle = Node(name: 'library_move_handle');
+        panelRoot.add(grabHandle);
+        final grabber = VrHandPinchGrabController();
+
+        final start = grabber.update(
+          rig: rig,
+          trackedHands: VrTrackedHandsSnapshot(
+            timestampMicros: 1000,
+            right: VrTrackedHandSample(
+              headRelativeMeters: vm.Vector3(0.0, 0.0, -0.50),
+              pinchTipHeadRelativeMeters: vm.Vector3(0.0, 0.0, -0.50),
+              palmDepthMeters: 0.50,
+              confidence: 0.94,
+              raised: false, // resting-hand pinch also works!
+              pinchStrength: 0.92,
+              activePinchFinger: VrPinchFinger.indexFinger,
+              fingerPinchStrengths: const {VrPinchFinger.indexFinger: 0.92},
+            ),
+          ),
+          pickTarget: () => grabHandle,
+          canGrabNode: (n) => n.name == 'library_move_handle',
+          resolveGrabTarget: (n) =>
+              n.name == 'library_move_handle' ? panelRoot : n,
+        );
+        expect(start, isNotNull);
+        expect(start!.phase, VrPinchGrabPhase.start);
+        expect(start.nodeName, 'vr_library_root');
+
+        final move = grabber.update(
+          rig: rig,
+          trackedHands: VrTrackedHandsSnapshot(
+            timestampMicros: 33000,
+            right: VrTrackedHandSample(
+              headRelativeMeters: vm.Vector3(0.12, 0.06, -0.60),
+              pinchTipHeadRelativeMeters: vm.Vector3(0.12, 0.06, -0.60),
+              palmDepthMeters: 0.60,
+              confidence: 0.94,
+              raised: false,
+              pinchStrength: 0.90,
+              activePinchFinger: VrPinchFinger.indexFinger,
+              fingerPinchStrengths: const {VrPinchFinger.indexFinger: 0.90},
+            ),
+          ),
+          pickTarget: () => null,
+        );
+        expect(move, isNotNull);
+        expect(move!.phase, VrPinchGrabPhase.move);
+        // Handle itself stayed anchored at local origin; root moved and kept 0.88 scale!
+        expect(grabHandle.localTransform.getTranslation().length, closeTo(0, 1e-6));
+        expect(panelRoot.localTransform.getTranslation().y, greaterThan(1.80));
+        expect(panelRoot.localTransform.getMaxScaleOnAxis(), closeTo(0.88, 1e-4));
+      },
+    );
   });
 
   testWidgets(

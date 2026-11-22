@@ -121,6 +121,7 @@ class StereoSceneView extends StatefulWidget {
     this.onUnhandledTempleTap,
     this.enablePinchObjectGrab = true,
     this.pinchGrabFilter,
+    this.resolvePinchGrabTarget,
     this.onPinchGrabUpdate,
   });
 
@@ -131,6 +132,11 @@ class StereoSceneView extends StatefulWidget {
   /// Optional predicate deciding which 3D scene [Node]s can be grabbed and
   /// repositioned via hand pinch (defaults to [VrHandPinchGrabController.defaultCanGrabNode]).
   final bool Function(Node node)? pinchGrabFilter;
+
+  /// Optional resolver mapping a grabbed child handle [Node] (for example, a
+  /// giant floating 3D window's move bar) to the container [Node] that should
+  /// actually translate in world space.
+  final Node? Function(Node hitNode)? resolvePinchGrabTarget;
 
   /// Optional callback invoked on pinch-grab start, 3D move, and release.
   final void Function(VrPinchGrabUpdate update)? onPinchGrabUpdate;
@@ -1197,21 +1203,14 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
 
     // 2. Drive the 3D pointing ray from a raised active hand (never overriding
-    // a higher-priority smartphone laser remote).
+    // a higher-priority smartphone laser remote). Even when hands rest below
+    // shoulder height (no gorilla arm), Index Pinch Tap and 3D Pinch-Grab still
+    // act on the active gaze/pointer ray!
     final pointing = trackedHands?.activePointingHand;
     final remotePhoneOwnsPointer =
         _input.pointerActive && !_beaconHandPointingWasActive;
+    VrAimRaySample? prePinchSample;
     if (pointing == null || remotePhoneOwnsPointer) {
-      if (_pinchGrabController.isGrabbing) {
-        final endUpdate = _pinchGrabController.update(
-          rig: _rig,
-          trackedHands: null,
-          pickTarget: () => null,
-        );
-        if (endUpdate != null) {
-          view.onPinchGrabUpdate?.call(endUpdate);
-        }
-      }
       if (_beaconHandPointingWasActive) {
         _beaconHandPointingWasActive = false;
         _beaconHandPinchWasDown = false;
@@ -1233,58 +1232,72 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           );
         }
       }
-      return;
-    }
-
-    final rel = pointing.headRelativeMeters;
-    final forwardDepth = (-rel.z).clamp(0.20, 1.25);
-    final liveLaserX = (rel.x / forwardDepth).clamp(-0.95, 0.95);
-    final liveLaserY = ((rel.y + 0.06) / forwardDepth).clamp(-0.95, 0.95);
-
-    final pinching = _handPinchDetector.updateStrength(
-      pointing.pinchStrengthFor(VrPinchFinger.indexFinger),
-    );
-    // Record aim rays while fingers are open so pinching can rewind ~100 ms
-    // to cancel the ~5.6 deg finger-closure pull on mobile cameras.
-    if (!pinching) {
-      _handAimHistory.add(
-        VrAimRaySample(
-          timeSeconds: timeSeconds,
-          origin: _input.ray.origin.clone(),
-          direction: _input.ray.direction.clone(),
-          normalizedX: liveLaserX,
-          normalizedY: liveLaserY,
-        ),
-      );
-    }
-
-    final justPinched = pinching && !_beaconHandPinchWasDown;
-    final prePinchSample = (justPinched || indexTapOrStartFired)
-        ? _handAimHistory.sampleAt(timeSeconds - 0.10)
-        : null;
-    _beaconHandPointerPayload['laserX'] =
-        prePinchSample?.normalizedX ?? liveLaserX;
-    _beaconHandPointerPayload['laserY'] =
-        prePinchSample?.normalizedY ?? liveLaserY;
-    _beaconHandPointerPayload['relativeToHead'] = true;
-    _beaconHandPointingWasActive = true;
-
-    if (_activeArbiter != null) {
-      _activeArbiter!.emit(
-        type: VrInputType.pointerMove,
-        source: VrInputSource.externalPeripheral,
-        data: _beaconHandPointerPayload,
-        active: true,
-      );
+      final hasAnyTrackedHand = trackedHands?.hasTrackedHand == true;
+      if (!hasAnyTrackedHand) {
+        if (_pinchGrabController.isGrabbing) {
+          final endUpdate = _pinchGrabController.update(
+            rig: _rig,
+            trackedHands: null,
+            pickTarget: () => null,
+          );
+          if (endUpdate != null) {
+            view.onPinchGrabUpdate?.call(endUpdate);
+          }
+        }
+        return;
+      }
     } else {
-      _input.state.handleEvent(
-        VrInputEvent(
+      final rel = pointing.headRelativeMeters;
+      final forwardDepth = (-rel.z).clamp(0.20, 1.25);
+      final liveLaserX = (rel.x / forwardDepth).clamp(-0.95, 0.95);
+      final liveLaserY = ((rel.y + 0.06) / forwardDepth).clamp(-0.95, 0.95);
+
+      final pinching = _handPinchDetector.updateStrength(
+        pointing.pinchStrengthFor(VrPinchFinger.indexFinger),
+      );
+      // Record aim rays while fingers are open so pinching can rewind ~100 ms
+      // to cancel the ~5.6 deg finger-closure pull on mobile cameras.
+      if (!pinching) {
+        _handAimHistory.add(
+          VrAimRaySample(
+            timeSeconds: timeSeconds,
+            origin: _input.ray.origin.clone(),
+            direction: _input.ray.direction.clone(),
+            normalizedX: liveLaserX,
+            normalizedY: liveLaserY,
+          ),
+        );
+      }
+
+      final justPinched = pinching && !_beaconHandPinchWasDown;
+      prePinchSample = (justPinched || indexTapOrStartFired)
+          ? _handAimHistory.sampleAt(timeSeconds - 0.10)
+          : null;
+      _beaconHandPointerPayload['laserX'] =
+          prePinchSample?.normalizedX ?? liveLaserX;
+      _beaconHandPointerPayload['laserY'] =
+          prePinchSample?.normalizedY ?? liveLaserY;
+      _beaconHandPointerPayload['relativeToHead'] = true;
+      _beaconHandPointingWasActive = true;
+      _beaconHandPinchWasDown = pinching;
+
+      if (_activeArbiter != null) {
+        _activeArbiter!.emit(
           type: VrInputType.pointerMove,
           source: VrInputSource.externalPeripheral,
           data: _beaconHandPointerPayload,
           active: true,
-        ),
-      );
+        );
+      } else {
+        _input.state.handleEvent(
+          VrInputEvent(
+            type: VrInputType.pointerMove,
+            source: VrInputSource.externalPeripheral,
+            data: _beaconHandPointerPayload,
+            active: true,
+          ),
+        );
+      }
     }
 
     if (indexTapOrStartFired && !indexPinchConsumed && !_pinchGrabController.isGrabbing) {
@@ -1292,6 +1305,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         _activeArbiter!.emit(
           type: VrInputType.select,
           source: VrInputSource.externalPeripheral,
+          data: const <String, dynamic>{'handPinch': true},
         );
       } else {
         final pickRay = prePinchSample != null
@@ -1309,8 +1323,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
 
     // 3. Direct 3D Pinch-Grab & Move (X/Y + live metric palm depth Z):
-    //    Holding Index–Thumb pinch moves the touched 3D object wherever the
-    //    hand moves in 3D space (suppressed while Air Paint is actively painting).
+    //    Holding Index–Thumb pinch moves the touched 3D object (or resolved
+    //    container such as the giant 3D menu panel) wherever the hand moves in
+    //    3D space (suppressed while Air Paint is actively painting).
     if (view.enablePinchObjectGrab) {
       final pickRay = prePinchSample != null
           ? vm.Ray.originDirection(
@@ -1323,6 +1338,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         trackedHands: trackedHands,
         pickTarget: () => _pickInputNode(pickRay),
         canGrabNode: view.pinchGrabFilter,
+        resolveGrabTarget: view.resolvePinchGrabTarget,
         suppressNewGrab:
             indexPinchConsumed || (trackedHands?.airPaintActive ?? false),
       );
@@ -1348,7 +1364,6 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         }
       }
     }
-    _beaconHandPinchWasDown = pinching;
   }
 
   void _handleTempleTap() {

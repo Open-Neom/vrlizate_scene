@@ -136,6 +136,7 @@ class VrHandPinchGrabController {
     required VrTrackedHandsSnapshot? trackedHands,
     required Node? Function() pickTarget,
     bool Function(Node node)? canGrabNode,
+    Node? Function(Node hitNode)? resolveGrabTarget,
     bool suppressNewGrab = false,
   }) {
     final filter = canGrabNode ?? defaultCanGrabNode;
@@ -225,8 +226,9 @@ class VrHandPinchGrabController {
     }
     if (candidateHand == null || candidateSample == null) return null;
 
-    final target = pickTarget();
-    if (target == null || !filter(target)) return null;
+    final picked = pickTarget();
+    if (picked == null || !filter(picked)) return null;
+    final target = resolveGrabTarget?.call(picked) ?? picked;
 
     final tipRel = candidateSample.pinchTipHeadRelativeMeters;
     final handWorld = vrHeadRelativePointToWorld(rig, tipRel);
