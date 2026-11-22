@@ -72,6 +72,8 @@ export 'src/vr_directional_shadows.dart';
 export 'src/vr_glow.dart';
 export 'src/vr_particles.dart';
 export 'src/vr_sky.dart';
+export 'src/vr_atmospheric_fog.dart';
+export 'src/vr_water_surface.dart';
 export 'src/vr_texture_budget.dart';
 export 'src/vr_ktx2_texture.dart';
 export 'src/vr_vertex_ao.dart';
