@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math.dart' as vm;
+import 'package:vrlizate/vrlizate.dart' show VrPinchFinger;
 
 import '../domain/services/vr_room_boundary_guardian.dart';
 import '../src/vr_spatial_tracking.dart';
@@ -409,16 +410,71 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         ..strokeWidth = hand.isPinching ? 2.4 : 1.6,
     );
 
+    // If MediaPipe 21-point landmarks are available, render the true articulated
+    // finger skeleton around the stereo-projected palm anchor.
+    final lm21 = hand.landmarks21Normalized;
+    if (lm21 != null && lm21.length == 21) {
+      final anchor = (lm21[0] + lm21[9]) * 0.5;
+      final skeletonScale = palmRadius * 14.0;
+      Offset ptFor(int idx) {
+        final p = lm21[idx];
+        return Offset(
+          palm.dx + (p.x - anchor.x) * skeletonScale,
+          palm.dy + (p.y - anchor.y) * skeletonScale,
+        );
+      }
+
+      const chains = <List<int>>[
+        [0, 1, 2, 3, 4], // Thumb
+        [0, 5, 6, 7, 8], // Index
+        [0, 9, 10, 11, 12], // Middle
+        [0, 13, 14, 15, 16], // Ring
+        [0, 17, 18, 19, 20], // Pinky
+      ];
+      final activeTip = hand.isPinching
+          ? (hand.activePinchFinger ?? VrPinchFinger.indexFinger)
+                .tipLandmarkIndex
+          : -1;
+      final bonePaint = Paint()
+        ..color = baseColor.withValues(alpha: 0.78)
+        ..strokeWidth = 2.0 * scale
+        ..strokeCap = StrokeCap.round;
+      for (final chain in chains) {
+        for (var k = 0; k < chain.length - 1; k++) {
+          canvas.drawLine(ptFor(chain[k]), ptFor(chain[k + 1]), bonePaint);
+        }
+      }
+      for (var i = 0; i < 21; i++) {
+        final isPinchTip = hand.isPinching && (i == 4 || i == activeTip);
+        final isTip = i == 4 || i == 8 || i == 12 || i == 16 || i == 20;
+        canvas.drawCircle(
+          ptFor(i),
+          (isPinchTip ? 4.8 : (isTip ? 3.5 : 2.1)) * scale,
+          Paint()..color = isPinchTip ? Colors.white : baseColor,
+        );
+      }
+      return;
+    }
+
     // Five articulated fingertip rays radiating naturally from the palm.
     final mirror = isRight ? 1.0 : -1.0;
     const angles = <double>[-0.82, -0.36, 0.0, 0.34, 0.68];
     const lengths = <double>[0.85, 1.25, 1.38, 1.22, 0.96];
-    final pinchClosure = hand.pinchStrength.clamp(0.0, 1.0);
+    final activeFinger = hand.activePinchFinger ?? VrPinchFinger.indexFinger;
+    final activeFingerIdx = switch (activeFinger) {
+      VrPinchFinger.indexFinger => 1,
+      VrPinchFinger.middleFinger => 2,
+      VrPinchFinger.ringFinger => 3,
+      VrPinchFinger.pinkyFinger => 4,
+    };
+    final pinchClosure = hand.maxPinchStrength;
     for (var i = 0; i < 5; i++) {
       var angle = angles[i] * mirror - math.pi / 2;
-      if (i == 0 || i == 1) {
-        // Pull thumb and index tips together smoothly as pinch strengthens.
-        final targetAngle = -0.58 * mirror - math.pi / 2;
+      if (i == 0 || i == activeFingerIdx) {
+        // Pull thumb and active pinching finger together smoothly.
+        final targetAngle =
+            ((angles[0] + angles[activeFingerIdx]) * 0.5) * mirror -
+            math.pi / 2;
         angle = angle + (targetAngle - angle) * pinchClosure * 0.72;
       }
       final len = palmRadius * 1.65 * lengths[i];
@@ -436,9 +492,9 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       );
       canvas.drawCircle(
         tip,
-        (i == 0 || i == 1 ? 4.2 : 3.2) * scale,
+        (i == 0 || i == activeFingerIdx ? 4.2 : 3.2) * scale,
         Paint()
-          ..color = (hand.isPinching && (i == 0 || i == 1))
+          ..color = (hand.isPinching && (i == 0 || i == activeFingerIdx))
               ? Colors.white
               : baseColor,
       );

@@ -126,7 +126,13 @@ export 'package:vrlizate/vrlizate.dart'
         VrTriCameraSensingSchedule,
         VrSmallestThreeQuaternion,
         VrCompactGamepadFrame,
-        VrCompactGamepadCodec;
+        VrCompactGamepadCodec,
+        VrPinchFinger,
+        VrPinchGestureKind,
+        VrHandLandmarks21,
+        VrPinchEvent,
+        VrPinchTapAndTypeDetector,
+        VrPinchTypeWordDecoder;
 
 // 3D widgets live in their own module; re-exported here so existing
 // vrlizate_scene consumers (demos) keep working with a single import.

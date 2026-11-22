@@ -10,6 +10,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart'
     show
         CameraRig,
+        ControllerHand,
         GazePointer,
         HeadTracker,
         RotationTarget,
@@ -17,6 +18,10 @@ import 'package:vrlizate/vrlizate.dart'
         VrAimHistory,
         VrAimRaySample,
         VrHysteresisPinchDetector,
+        VrPinchEvent,
+        VrPinchFinger,
+        VrPinchGestureKind,
+        VrPinchTapAndTypeDetector,
         VrSensorCapabilities,
         VrInputArbiter,
         VrInputEvent,
@@ -357,6 +362,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   final VrAimHistory _handAimHistory = VrAimHistory(keepSeconds: 0.25);
   final VrHysteresisPinchDetector _handPinchDetector =
       VrHysteresisPinchDetector(closeStrength: 0.72, openStrength: 0.45);
+  final VrPinchTapAndTypeDetector _pinchTapAndTypeDetector =
+      VrPinchTapAndTypeDetector(closeStrength: 0.72, openStrength: 0.45);
   final Map<String, dynamic> _beaconHandPointerPayload = <String, dynamic>{};
   bool _ownedHeadTrackerStarted = false;
   bool _appResumed =
@@ -1103,12 +1110,78 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
   }
 
+  bool _dispatchHandPinchEvent(VrPinchEvent pinchEvent) {
+    final arbiter = _activeArbiter;
+    if (arbiter == null) return false;
+    final ev = arbiter.acquire(
+      type: VrInputType.pinch,
+      source: VrInputSource.cameraHand,
+      data: pinchEvent.toEventPayload(),
+      active: pinchEvent.isActiveEvent,
+    );
+    try {
+      arbiter.submit(ev);
+      return ev.handled;
+    } finally {
+      arbiter.pool.release(ev);
+    }
+  }
+
   void _syncTrackedHandInteraction(
     VrTrackedHandsSnapshot? trackedHands,
     double timeSeconds,
   ) {
+    // 1. Evaluate multi-finger Pinch Tap / Pinch Drag / PinchType for BOTH
+    // tracked hands (even when hands rest comfortably below shoulder height so
+    // resting-hand PinchType works in Wordsphere without gorilla arm).
+    final emittedPinches = <VrPinchEvent>[];
+    void evaluateHand(ControllerHand handId, VrTrackedHandSample? sample) {
+      if (sample == null || !sample.isTracked) {
+        emittedPinches.addAll(
+          _pinchTapAndTypeDetector.clearHand(
+            handId,
+            timeSeconds: timeSeconds,
+          ),
+        );
+        return;
+      }
+      final r = sample.headRelativeMeters;
+      final d = (-r.z).clamp(0.20, 1.25);
+      final lx = (r.x / d).clamp(-0.95, 0.95);
+      final ly = ((r.y + 0.06) / d).clamp(-0.95, 0.95);
+      emittedPinches.addAll(
+        _pinchTapAndTypeDetector.updateFromStrengths(
+          hand: handId,
+          fingerStrengths: sample.resolvedFingerStrengths,
+          timeSeconds: timeSeconds,
+          aimX: lx,
+          aimY: ly,
+          rayOrigin: _input.ray.origin,
+          rayDirection: _input.ray.direction,
+        ),
+      );
+    }
+
+    evaluateHand(ControllerHand.left, trackedHands?.left);
+    evaluateHand(ControllerHand.right, trackedHands?.right);
+
+    var indexPinchConsumed = false;
+    var indexTapOrStartFired = false;
+    for (final pinch in emittedPinches) {
+      final consumed = _dispatchHandPinchEvent(pinch);
+      if (pinch.finger == VrPinchFinger.indexFinger) {
+        if (consumed) {
+          indexPinchConsumed = true;
+        } else if (pinch.kind == VrPinchGestureKind.tap ||
+            pinch.kind == VrPinchGestureKind.doubleTap) {
+          indexTapOrStartFired = true;
+        }
+      }
+    }
+
+    // 2. Drive the 3D pointing ray from a raised active hand (never overriding
+    // a higher-priority smartphone laser remote).
     final pointing = trackedHands?.activePointingHand;
-    // Never override an active higher-priority smartphone laser controller.
     final remotePhoneOwnsPointer =
         _input.pointerActive && !_beaconHandPointingWasActive;
     if (pointing == null || remotePhoneOwnsPointer) {
@@ -1141,7 +1214,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     final liveLaserX = (rel.x / forwardDepth).clamp(-0.95, 0.95);
     final liveLaserY = ((rel.y + 0.06) / forwardDepth).clamp(-0.95, 0.95);
 
-    final pinching = _handPinchDetector.updateStrength(pointing.pinchStrength);
+    final pinching = _handPinchDetector.updateStrength(
+      pointing.pinchStrengthFor(VrPinchFinger.indexFinger),
+    );
     // Record aim rays while fingers are open so pinching can rewind ~100 ms
     // to cancel the ~5.6 deg finger-closure pull on mobile cameras.
     if (!pinching) {
@@ -1157,7 +1232,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
 
     final justPinched = pinching && !_beaconHandPinchWasDown;
-    final prePinchSample = justPinched
+    final prePinchSample = (justPinched || indexTapOrStartFired)
         ? _handAimHistory.sampleAt(timeSeconds - 0.10)
         : null;
     _beaconHandPointerPayload['laserX'] =
@@ -1185,7 +1260,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       );
     }
 
-    if (justPinched) {
+    if (indexTapOrStartFired && !indexPinchConsumed) {
       if (_activeArbiter != null) {
         _activeArbiter!.emit(
           type: VrInputType.select,

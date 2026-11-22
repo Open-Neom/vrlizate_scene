@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vector_math/vector_math.dart' as vm;
-import 'package:vrlizate/vrlizate.dart' show CameraRig, RotationTarget;
+import 'package:vrlizate/vrlizate.dart'
+    show CameraRig, RotationTarget, VrPinchFinger;
 
 import 'stereo_head_rig.dart';
 
@@ -106,9 +107,22 @@ class VrTrackedHandSample {
     required this.confidence,
     this.raised = false,
     this.pinchStrength = 0.0,
+    this.activePinchFinger,
+    Map<VrPinchFinger, double> fingerPinchStrengths =
+        const <VrPinchFinger, double>{},
+    List<vm.Vector3>? landmarks21Normalized,
   }) : _headRelativeMeters = headRelativeMeters.clone(),
        _velocityMetersPerSec =
-           velocityMetersPerSec?.clone() ?? vm.Vector3.zero();
+           velocityMetersPerSec?.clone() ?? vm.Vector3.zero(),
+       fingerPinchStrengths = Map<VrPinchFinger, double>.unmodifiable(
+         fingerPinchStrengths,
+       ),
+       landmarks21Normalized =
+           landmarks21Normalized != null && landmarks21Normalized.length == 21
+           ? List<vm.Vector3>.unmodifiable(
+               landmarks21Normalized.map((p) => p.clone()),
+             )
+           : null;
 
   final vm.Vector3 _headRelativeMeters;
   final vm.Vector3 _velocityMetersPerSec;
@@ -116,10 +130,50 @@ class VrTrackedHandSample {
   final bool raised;
   final double pinchStrength;
 
+  /// Dominant pinching finger when detected by a 21-point hand landmarker
+  /// (defaults to `indexFinger` when scalar `pinchStrength` is active).
+  final VrPinchFinger? activePinchFinger;
+
+  /// Optional per-finger normalized pinch strengths (`0..1`) for Pinch Tap and
+  /// multi-finger PinchType.
+  final Map<VrPinchFinger, double> fingerPinchStrengths;
+
+  /// Optional 21 normalized MediaPipe hand landmarks (`x, y` in `0..1`, `z` rel).
+  final List<vm.Vector3>? landmarks21Normalized;
+
   vm.Vector3 get headRelativeMeters => _headRelativeMeters.clone();
   vm.Vector3 get velocityMetersPerSec => _velocityMetersPerSec.clone();
   bool get isTracked => confidence >= 0.30;
-  bool get isPinching => isTracked && pinchStrength >= 0.72;
+  bool get has21Landmarks => landmarks21Normalized != null;
+
+  /// Continuous pinch strength (`0..1`) for a specific opposable finger.
+  double pinchStrengthFor(VrPinchFinger finger) {
+    final explicit = fingerPinchStrengths[finger];
+    if (explicit != null) return explicit.clamp(0.0, 1.0);
+    if (activePinchFinger != null) {
+      return activePinchFinger == finger ? pinchStrength.clamp(0.0, 1.0) : 0.0;
+    }
+    return finger == VrPinchFinger.indexFinger
+        ? pinchStrength.clamp(0.0, 1.0)
+        : 0.0;
+  }
+
+  /// All 4 finger pinch strengths ready for `VrPinchTapAndTypeDetector`.
+  Map<VrPinchFinger, double> get resolvedFingerStrengths =>
+      <VrPinchFinger, double>{
+        for (final f in VrPinchFinger.values) f: pinchStrengthFor(f),
+      };
+
+  /// Strongest pinch strength across all 4 opposable fingers.
+  double get maxPinchStrength {
+    var peak = pinchStrength.clamp(0.0, 1.0);
+    for (final v in fingerPinchStrengths.values) {
+      if (v > peak) peak = v.clamp(0.0, 1.0);
+    }
+    return peak;
+  }
+
+  bool get isPinching => isTracked && maxPinchStrength >= 0.72;
 }
 
 /// Pair of 3D hands supplied by an external sensor node (such as VRlizate
