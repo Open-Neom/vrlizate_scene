@@ -14,6 +14,9 @@ import 'package:vrlizate/vrlizate.dart'
         HeadTracker,
         RotationTarget,
         InertialTapDetector,
+        VrAimHistory,
+        VrAimRaySample,
+        VrHysteresisPinchDetector,
         VrSensorCapabilities,
         VrInputArbiter,
         VrInputEvent,
@@ -350,6 +353,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   VrSceneHandPoseBridge? _handBridge;
   bool _beaconHandPointingWasActive = false;
   bool _beaconHandPinchWasDown = false;
+  final VrAimHistory _handAimHistory = VrAimHistory(keepSeconds: 0.25);
+  final VrHysteresisPinchDetector _handPinchDetector =
+      VrHysteresisPinchDetector(closeStrength: 0.72, openStrength: 0.45);
   final Map<String, dynamic> _beaconHandPointerPayload = <String, dynamic>{};
   bool _ownedHeadTrackerStarted = false;
   bool _appResumed =
@@ -962,7 +968,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         trackedHands: trackedHands,
       );
     }
-    _syncTrackedHandInteraction(trackedHands);
+    _syncTrackedHandInteraction(trackedHands, t);
 
     // Hands-free zenith recenter (looking up > 55°). CameraRig pitch is
     // positive *downward* — the same convention the controller feedback's
@@ -1096,7 +1102,10 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
   }
 
-  void _syncTrackedHandInteraction(VrTrackedHandsSnapshot? trackedHands) {
+  void _syncTrackedHandInteraction(
+    VrTrackedHandsSnapshot? trackedHands,
+    double timeSeconds,
+  ) {
     final pointing = trackedHands?.activePointingHand;
     // Never override an active higher-priority smartphone laser controller.
     final remotePhoneOwnsPointer =
@@ -1105,6 +1114,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       if (_beaconHandPointingWasActive) {
         _beaconHandPointingWasActive = false;
         _beaconHandPinchWasDown = false;
+        _handAimHistory.clear();
+        _handPinchDetector.reset();
         if (_activeArbiter != null) {
           _activeArbiter!.emit(
             type: VrInputType.pointerMove,
@@ -1126,14 +1137,32 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
 
     final rel = pointing.headRelativeMeters;
     final forwardDepth = (-rel.z).clamp(0.20, 1.25);
-    _beaconHandPointerPayload['laserX'] = (rel.x / forwardDepth).clamp(
-      -0.95,
-      0.95,
-    );
-    _beaconHandPointerPayload['laserY'] = ((rel.y + 0.06) / forwardDepth).clamp(
-      -0.95,
-      0.95,
-    );
+    final liveLaserX = (rel.x / forwardDepth).clamp(-0.95, 0.95);
+    final liveLaserY = ((rel.y + 0.06) / forwardDepth).clamp(-0.95, 0.95);
+
+    final pinching = _handPinchDetector.updateStrength(pointing.pinchStrength);
+    // Record aim rays while fingers are open so pinching can rewind ~100 ms
+    // to cancel the ~5.6 deg finger-closure pull on mobile cameras.
+    if (!pinching) {
+      _handAimHistory.add(
+        VrAimRaySample(
+          timeSeconds: timeSeconds,
+          origin: _input.ray.origin.clone(),
+          direction: _input.ray.direction.clone(),
+          normalizedX: liveLaserX,
+          normalizedY: liveLaserY,
+        ),
+      );
+    }
+
+    final justPinched = pinching && !_beaconHandPinchWasDown;
+    final prePinchSample = justPinched
+        ? _handAimHistory.sampleAt(timeSeconds - 0.10)
+        : null;
+    _beaconHandPointerPayload['laserX'] =
+        prePinchSample?.normalizedX ?? liveLaserX;
+    _beaconHandPointerPayload['laserY'] =
+        prePinchSample?.normalizedY ?? liveLaserY;
     _beaconHandPointerPayload['relativeToHead'] = true;
     _beaconHandPointingWasActive = true;
 
@@ -1155,15 +1184,20 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       );
     }
 
-    final pinching = pointing.isPinching;
-    if (pinching && !_beaconHandPinchWasDown) {
+    if (justPinched) {
       if (_activeArbiter != null) {
         _activeArbiter!.emit(
           type: VrInputType.select,
           source: VrInputSource.externalPeripheral,
         );
       } else {
-        final node = _pickInputNode(_input.ray);
+        final pickRay = prePinchSample != null
+            ? vm.Ray.originDirection(
+                prePinchSample.origin,
+                prePinchSample.direction,
+              )
+            : _input.ray;
+        final node = _pickInputNode(pickRay);
         if (node != null) {
           _activateGazeNode(node);
           if (view.enableHaptics) HapticFeedback.selectionClick();
