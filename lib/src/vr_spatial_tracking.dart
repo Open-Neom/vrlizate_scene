@@ -103,6 +103,8 @@ abstract interface class VrSceneRigSpatialBridge {
 class VrTrackedHandSample {
   VrTrackedHandSample({
     required vm.Vector3 headRelativeMeters,
+    vm.Vector3? pinchTipHeadRelativeMeters,
+    double? palmDepthMeters,
     vm.Vector3? velocityMetersPerSec,
     required this.confidence,
     this.raised = false,
@@ -112,6 +114,14 @@ class VrTrackedHandSample {
         const <VrPinchFinger, double>{},
     List<vm.Vector3>? landmarks21Normalized,
   }) : _headRelativeMeters = headRelativeMeters.clone(),
+       _pinchTipHeadRelativeMeters =
+           pinchTipHeadRelativeMeters?.clone() ?? headRelativeMeters.clone(),
+       palmDepthMeters =
+           (palmDepthMeters != null &&
+               palmDepthMeters.isFinite &&
+               palmDepthMeters > 0)
+           ? palmDepthMeters
+           : (-headRelativeMeters.z).abs(),
        _velocityMetersPerSec =
            velocityMetersPerSec?.clone() ?? vm.Vector3.zero(),
        fingerPinchStrengths = Map<VrPinchFinger, double>.unmodifiable(
@@ -125,7 +135,13 @@ class VrTrackedHandSample {
            : null;
 
   final vm.Vector3 _headRelativeMeters;
+  final vm.Vector3 _pinchTipHeadRelativeMeters;
   final vm.Vector3 _velocityMetersPerSec;
+
+  /// Estimated or measured metric distance from the visor camera to this hand's
+  /// palm in meters (`~0.24..1.45 m`), derived from ARCore depth and/or live
+  /// 21-pt palm-span projection (`wrist(0) <-> middleMCP(9)`).
+  final double palmDepthMeters;
   final double confidence;
   final bool raised;
   final double pinchStrength;
@@ -142,6 +158,12 @@ class VrTrackedHandSample {
   final List<vm.Vector3>? landmarks21Normalized;
 
   vm.Vector3 get headRelativeMeters => _headRelativeMeters.clone();
+
+  /// Exact 3D head-relative position of the Thumb–Index pinch midpoint
+  /// `(lm[4] + lm[8]) * 0.5` projected at [palmDepthMeters]. Falls back to
+  /// [headRelativeMeters] when 21-pt landmarks are unavailable.
+  vm.Vector3 get pinchTipHeadRelativeMeters =>
+      _pinchTipHeadRelativeMeters.clone();
   vm.Vector3 get velocityMetersPerSec => _velocityMetersPerSec.clone();
   bool get isTracked => confidence >= 0.30;
   bool get has21Landmarks => landmarks21Normalized != null;
@@ -174,6 +196,11 @@ class VrTrackedHandSample {
   }
 
   bool get isPinching => isTracked && maxPinchStrength >= 0.72;
+
+  /// True specifically when the Thumb–Index pinch is engaged (used for Air
+  /// Paint strokes and 3D pinch-grab manipulation).
+  bool get isIndexPinching =>
+      isTracked && pinchStrengthFor(VrPinchFinger.indexFinger) >= 0.68;
 }
 
 /// Pair of 3D hands supplied by an external sensor node (such as VRlizate
@@ -184,12 +211,17 @@ class VrTrackedHandsSnapshot {
     this.right,
     required this.timestampMicros,
     this.sourceLabel = 'Estación Faro Desktop',
+    this.airPaintActive = false,
   });
 
   final VrTrackedHandSample? left;
   final VrTrackedHandSample? right;
   final int timestampMicros;
   final String sourceLabel;
+
+  /// True while Mixed-Reality Air Paint mode is active so 3D scenes let Index
+  /// Pinch paint neon strokes instead of grabbing scene props.
+  final bool airPaintActive;
 
   bool get hasTrackedHand =>
       (left?.isTracked ?? false) || (right?.isTracked ?? false);

@@ -39,6 +39,7 @@ import 'vr_frame_quality.dart';
 import 'vr_gpu_resource_gate.dart';
 import 'simulated_hand_visuals.dart';
 import 'stereo_head_rig.dart';
+import 'vr_hand_pinch_grab_controller.dart';
 import 'vr_spatial_tracking.dart';
 import 'vr_look.dart';
 import 'vr_world_navigation_scope.dart';
@@ -118,7 +119,21 @@ class StereoSceneView extends StatefulWidget {
     this.lookInputEnabled = true,
     this.edgeTurnEnabled = true,
     this.onUnhandledTempleTap,
+    this.enablePinchObjectGrab = true,
+    this.pinchGrabFilter,
+    this.onPinchGrabUpdate,
   });
+
+  /// Whether holding an Index–Thumb pinch while aiming at an interactive 3D
+  /// object grabs and moves it in 3D (X/Y + live metric depth Z).
+  final bool enablePinchObjectGrab;
+
+  /// Optional predicate deciding which 3D scene [Node]s can be grabbed and
+  /// repositioned via hand pinch (defaults to [VrHandPinchGrabController.defaultCanGrabNode]).
+  final bool Function(Node node)? pinchGrabFilter;
+
+  /// Optional callback invoked on pinch-grab start, 3D move, and release.
+  final void Function(VrPinchGrabUpdate update)? onPinchGrabUpdate;
 
   /// Reserved experimental OpenXR integration hook; currently unused.
   ///
@@ -364,6 +379,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       VrHysteresisPinchDetector(closeStrength: 0.72, openStrength: 0.45);
   final VrPinchTapAndTypeDetector _pinchTapAndTypeDetector =
       VrPinchTapAndTypeDetector(closeStrength: 0.72, openStrength: 0.45);
+  final VrHandPinchGrabController _pinchGrabController =
+      VrHandPinchGrabController();
   final Map<String, dynamic> _beaconHandPointerPayload = <String, dynamic>{};
   bool _ownedHeadTrackerStarted = false;
   bool _appResumed =
@@ -1185,6 +1202,16 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     final remotePhoneOwnsPointer =
         _input.pointerActive && !_beaconHandPointingWasActive;
     if (pointing == null || remotePhoneOwnsPointer) {
+      if (_pinchGrabController.isGrabbing) {
+        final endUpdate = _pinchGrabController.update(
+          rig: _rig,
+          trackedHands: null,
+          pickTarget: () => null,
+        );
+        if (endUpdate != null) {
+          view.onPinchGrabUpdate?.call(endUpdate);
+        }
+      }
       if (_beaconHandPointingWasActive) {
         _beaconHandPointingWasActive = false;
         _beaconHandPinchWasDown = false;
@@ -1260,7 +1287,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       );
     }
 
-    if (indexTapOrStartFired && !indexPinchConsumed) {
+    if (indexTapOrStartFired && !indexPinchConsumed && !_pinchGrabController.isGrabbing) {
       if (_activeArbiter != null) {
         _activeArbiter!.emit(
           type: VrInputType.select,
@@ -1277,6 +1304,47 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         if (node != null) {
           _activateGazeNode(node);
           if (view.enableHaptics) HapticFeedback.selectionClick();
+        }
+      }
+    }
+
+    // 3. Direct 3D Pinch-Grab & Move (X/Y + live metric palm depth Z):
+    //    Holding Index–Thumb pinch moves the touched 3D object wherever the
+    //    hand moves in 3D space (suppressed while Air Paint is actively painting).
+    if (view.enablePinchObjectGrab) {
+      final pickRay = prePinchSample != null
+          ? vm.Ray.originDirection(
+              prePinchSample.origin,
+              prePinchSample.direction,
+            )
+          : _input.ray;
+      final grabUpdate = _pinchGrabController.update(
+        rig: _rig,
+        trackedHands: trackedHands,
+        pickTarget: () => _pickInputNode(pickRay),
+        canGrabNode: view.pinchGrabFilter,
+        suppressNewGrab:
+            indexPinchConsumed || (trackedHands?.airPaintActive ?? false),
+      );
+      if (grabUpdate != null) {
+        view.onPinchGrabUpdate?.call(grabUpdate);
+        if (view.enableHaptics &&
+            (grabUpdate.phase == VrPinchGrabPhase.start ||
+                grabUpdate.phase == VrPinchGrabPhase.end)) {
+          HapticFeedback.selectionClick();
+        }
+        if (_activeArbiter != null) {
+          final ev = _activeArbiter!.acquire(
+            type: VrInputType.pinch,
+            source: VrInputSource.cameraHand,
+            data: grabUpdate.toEventPayload(),
+            active: grabUpdate.phase != VrPinchGrabPhase.end,
+          );
+          try {
+            _activeArbiter!.submit(ev);
+          } finally {
+            _activeArbiter!.pool.release(ev);
+          }
         }
       }
     }

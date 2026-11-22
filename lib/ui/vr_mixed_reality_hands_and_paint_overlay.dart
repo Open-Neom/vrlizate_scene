@@ -37,8 +37,10 @@ class VrMixedRealityHandsAndPaintOverlay extends StatelessWidget {
     required this.stereoSplit,
     required this.trackedHands,
     this.airPaintStrokes = const <VrAirPaintStroke>[],
+    this.paintRevision = 0,
     this.airPaintActive = false,
     this.activePaintColor = const Color(0xFF00E5FF),
+    this.grabbedObjectLabel,
     this.boundaryState,
     this.ipdMeters = VrSceneConstants.defaultIpdMeters,
     this.passthroughMix = 0.0,
@@ -54,8 +56,14 @@ class VrMixedRealityHandsAndPaintOverlay extends StatelessWidget {
   final bool stereoSplit;
   final VrTrackedHandsSnapshot? trackedHands;
   final List<VrAirPaintStroke> airPaintStrokes;
+
+  /// Monotonically incremented whenever any stroke point, color, or clear
+  /// changes so the underlying [CustomPainter] repaints immediately even when
+  /// [airPaintStrokes] reuses the same list backing store.
+  final int paintRevision;
   final bool airPaintActive;
   final Color activePaintColor;
+  final String? grabbedObjectLabel;
   final VrRoomBoundaryState? boundaryState;
   final double ipdMeters;
   final double passthroughMix;
@@ -72,7 +80,12 @@ class VrMixedRealityHandsAndPaintOverlay extends StatelessWidget {
     final hasHands = trackedHands != null && trackedHands!.hasTrackedHand;
     final hasStrokes = airPaintStrokes.any((s) => s.points.isNotEmpty);
     final hasBoundary = boundaryState?.hasWarning ?? false;
-    final showAny = hasHands || hasStrokes || hasBoundary || showFloatingMrBar;
+    final showAny =
+        hasHands ||
+        hasStrokes ||
+        hasBoundary ||
+        airPaintActive ||
+        showFloatingMrBar;
     if (!showAny) return const SizedBox.shrink();
 
     Widget buildEye(double eyeOffsetMeters, {required bool interactive}) {
@@ -84,10 +97,12 @@ class VrMixedRealityHandsAndPaintOverlay extends StatelessWidget {
               painter: _VrMixedRealityHandsPainter(
                 trackedHands: trackedHands,
                 strokes: airPaintStrokes,
+                paintRevision: paintRevision,
                 boundaryState: boundaryState,
                 eyeOffsetMeters: eyeOffsetMeters,
                 activePaintColor: activePaintColor,
                 airPaintActive: airPaintActive,
+                grabbedObjectLabel: grabbedObjectLabel,
               ),
             ),
           ),
@@ -264,18 +279,22 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
   const _VrMixedRealityHandsPainter({
     required this.trackedHands,
     required this.strokes,
+    required this.paintRevision,
     required this.boundaryState,
     required this.eyeOffsetMeters,
     required this.activePaintColor,
     required this.airPaintActive,
+    required this.grabbedObjectLabel,
   });
 
   final VrTrackedHandsSnapshot? trackedHands;
   final List<VrAirPaintStroke> strokes;
+  final int paintRevision;
   final VrRoomBoundaryState? boundaryState;
   final double eyeOffsetMeters;
   final Color activePaintColor;
   final bool airPaintActive;
+  final String? grabbedObjectLabel;
 
   Offset? _project(vm.Vector3 headRel, Size size) {
     final depth = -headRel.z;
@@ -318,40 +337,56 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       );
     }
 
-    // 2. Stereoscopic Air Paint 3D ribbons.
+    // 2. Stereoscopic Air Paint 3D ribbons (supports 1-pt tap dots + smooth curves).
     for (final stroke in strokes) {
-      if (stroke.points.length < 2) continue;
-      final path = Path();
-      var started = false;
+      if (stroke.points.isEmpty) continue;
+      if (stroke.points.length == 1) {
+        final p = _project(stroke.points.first, size);
+        if (p == null) continue;
+        canvas.drawCircle(
+          p,
+          7.5,
+          Paint()
+            ..color = stroke.color.withValues(alpha: 0.36)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5),
+        );
+        canvas.drawCircle(p, 3.6, Paint()..color = stroke.color);
+        continue;
+      }
+      final projected = <Offset>[];
       for (final pt in stroke.points) {
         final p2 = _project(pt, size);
-        if (p2 == null) {
-          started = false;
-          continue;
-        }
-        if (!started) {
-          path.moveTo(p2.dx, p2.dy);
-          started = true;
-        } else {
-          path.lineTo(p2.dx, p2.dy);
-        }
+        if (p2 != null) projected.add(p2);
       }
+      if (projected.isEmpty) continue;
+      if (projected.length == 1) {
+        canvas.drawCircle(projected.first, 3.6, Paint()..color = stroke.color);
+        continue;
+      }
+      final path = Path()..moveTo(projected.first.dx, projected.first.dy);
+      for (var i = 1; i < projected.length - 1; i++) {
+        final cur = projected[i];
+        final next = projected[i + 1];
+        final mid = Offset((cur.dx + next.dx) * 0.5, (cur.dy + next.dy) * 0.5);
+        path.quadraticBezierTo(cur.dx, cur.dy, mid.dx, mid.dy);
+      }
+      path.lineTo(projected.last.dx, projected.last.dy);
       canvas.drawPath(
         path,
         Paint()
-          ..color = stroke.color.withValues(alpha: 0.32)
+          ..color = stroke.color.withValues(alpha: 0.34)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 9.0
+          ..strokeWidth = 10.5
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0),
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5),
       );
       canvas.drawPath(
         path,
         Paint()
-          ..color = stroke.color.withValues(alpha: 0.96)
+          ..color = stroke.color.withValues(alpha: 0.98)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.4
+          ..strokeWidth = 3.8
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
@@ -453,6 +488,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
           Paint()..color = isPinchTip ? Colors.white : baseColor,
         );
       }
+      _paintBrushAndDepthReticle(canvas, size, hand, palm, scale, baseColor);
       return;
     }
 
@@ -499,14 +535,80 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
               : baseColor,
       );
     }
+    _paintBrushAndDepthReticle(canvas, size, hand, palm, scale, baseColor);
+  }
+
+  void _paintBrushAndDepthReticle(
+    Canvas canvas,
+    Size size,
+    VrTrackedHandSample hand,
+    Offset palm,
+    double scale,
+    Color baseColor,
+  ) {
+    final tipScreen = _project(hand.pinchTipHeadRelativeMeters, size) ?? palm;
+    if (airPaintActive) {
+      final r = (hand.isIndexPinching ? 9.5 : 6.2) * scale;
+      canvas.drawCircle(
+        tipScreen,
+        r * 1.65,
+        Paint()
+          ..color = activePaintColor.withValues(
+            alpha: hand.isIndexPinching ? 0.45 : 0.22,
+          )
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0),
+      );
+      canvas.drawCircle(
+        tipScreen,
+        r,
+        Paint()
+          ..color = activePaintColor
+          ..style = hand.isIndexPinching
+              ? PaintingStyle.fill
+              : PaintingStyle.stroke
+          ..strokeWidth = 2.0,
+      );
+      if (hand.isIndexPinching) {
+        canvas.drawCircle(tipScreen, r * 0.42, Paint()..color = Colors.white);
+      }
+    }
+
+    final depthCm = (hand.palmDepthMeters * 100).round();
+    final label = grabbedObjectLabel != null && hand.isIndexPinching
+        ? '🤏 $grabbedObjectLabel · ${depthCm}cm'
+        : (airPaintActive
+              ? (hand.isIndexPinching
+                    ? '🖌️ Pintando · ${depthCm}cm'
+                    : '🖌️ ${depthCm}cm')
+              : '${depthCm}cm');
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.92),
+          fontSize: (9.0 * scale).clamp(7.5, 11.0),
+          fontWeight: FontWeight.w700,
+          shadows: const [
+            Shadow(color: Colors.black87, blurRadius: 4),
+          ],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(
+      canvas,
+      Offset(palm.dx - tp.width * 0.5, palm.dy + 19.0 * scale),
+    );
   }
 
   @override
   bool shouldRepaint(covariant _VrMixedRealityHandsPainter oldDelegate) =>
       oldDelegate.trackedHands != trackedHands ||
       oldDelegate.strokes != strokes ||
+      oldDelegate.paintRevision != paintRevision ||
       oldDelegate.boundaryState != boundaryState ||
       oldDelegate.eyeOffsetMeters != eyeOffsetMeters ||
       oldDelegate.activePaintColor != activePaintColor ||
-      oldDelegate.airPaintActive != airPaintActive;
+      oldDelegate.airPaintActive != airPaintActive ||
+      oldDelegate.grabbedObjectLabel != grabbedObjectLabel;
 }

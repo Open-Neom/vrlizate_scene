@@ -58,6 +58,7 @@ export 'src/stereo_head_rig.dart';
 export 'src/stereo_hud_overlay.dart';
 export 'src/vr_demo_exit_overlay.dart';
 export 'src/vr_spatial_tracking.dart';
+export 'src/vr_hand_pinch_grab_controller.dart';
 export 'src/vr_stick_look.dart';
 export 'src/vr_viewer_profile.dart';
 export 'src/vr_gpu_resource_gate.dart';
