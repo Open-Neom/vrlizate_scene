@@ -43,6 +43,7 @@ import 'vr_controller_feedback_visuals.dart';
 import 'vr_scene_input_controller.dart';
 import 'vr_scene_home_control_lifecycle.dart';
 import 'vr_stereo_scene_layers.dart';
+import 'vr_stereo_safe_viewport_frame.dart';
 import 'vr_lens_warp_post_process.dart';
 import 'vr_sgsr_upscale_post_process.dart';
 import 'vr_graphics_comfort_settings.dart';
@@ -1591,77 +1592,83 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       ),
     );
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        baseStereoTree,
-        if (!isHandheldMono && gfxSettings.comfortVignetteEnabled)
-          IgnorePointer(
-            child: ValueListenableBuilder<double>(
-              valueListenable: _comfortVignetteAlpha,
-              builder: (context, alpha, _) {
-                if (alpha <= 0.01) return const SizedBox.shrink();
-                return StereoHudOverlay(
-                  alignment: Alignment.center,
-                  padding: EdgeInsets.zero,
-                  child: SizedBox.expand(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          radius: 0.88,
-                          stops: const [0.46, 0.78, 1.0],
-                          colors: [
-                            Colors.transparent,
-                            Colors.black.withValues(alpha: alpha * 0.55),
-                            Colors.black.withValues(alpha: alpha),
-                          ],
+    return VrStereoSafeViewportFrame(
+      isStereoOverride: !isHandheldMono,
+      settings: gfxSettings,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          baseStereoTree,
+          if (!isHandheldMono && gfxSettings.comfortVignetteEnabled)
+            IgnorePointer(
+              child: ValueListenableBuilder<double>(
+                valueListenable: _comfortVignetteAlpha,
+                builder: (context, alpha, _) {
+                  if (alpha <= 0.01) return const SizedBox.shrink();
+                  return StereoHudOverlay(
+                    alignment: Alignment.center,
+                    padding: EdgeInsets.zero,
+                    child: SizedBox.expand(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            radius: 0.88,
+                            stops: const [0.46, 0.78, 1.0],
+                            colors: [
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: alpha * 0.55),
+                              Colors.black.withValues(alpha: alpha),
+                            ],
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        if (gfxSettings.showPerformanceHud)
-          IgnorePointer(
-            child: StereoHudOverlay(
-              alignment: Alignment.topCenter,
-              padding: const EdgeInsets.only(top: 10),
-              child: ValueListenableBuilder<VrLiveFrameMetrics>(
-                valueListenable: gfxSettings.telemetry,
-                builder: (context, metrics, _) {
-                  final healthy = metrics.fps >= 52.0;
-                  final accent = healthy
-                      ? const Color(0xFF34D399)
-                      : const Color(0xFFFBBF24);
-                  return Container(
-                    key: const ValueKey('vr_live_perf_hud_chip'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xCC060D1D),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: accent.withValues(alpha: 0.65)),
-                    ),
-                    child: Text(
-                      metrics.compactLabel,
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.3,
-                        decoration: TextDecoration.none,
                       ),
                     ),
                   );
                 },
               ),
             ),
-          ),
-      ],
+          if (gfxSettings.showPerformanceHud)
+            IgnorePointer(
+              child: StereoHudOverlay(
+                alignment: Alignment.topCenter,
+                padding: const EdgeInsets.only(top: 10),
+                child: ValueListenableBuilder<VrLiveFrameMetrics>(
+                  valueListenable: gfxSettings.telemetry,
+                  builder: (context, metrics, _) {
+                    final healthy = metrics.fps >= 52.0;
+                    final accent = healthy
+                        ? const Color(0xFF34D399)
+                        : const Color(0xFFFBBF24);
+                    return Container(
+                      key: const ValueKey('vr_live_perf_hud_chip'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC060D1D),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.65),
+                        ),
+                      ),
+                      child: Text(
+                        metrics.compactLabel,
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.3,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

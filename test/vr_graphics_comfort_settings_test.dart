@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vrlizate_scene/vrlizate_scene.dart';
 
@@ -117,5 +118,101 @@ void main() {
       );
       expect(m.compactLabel, '90 FPS · 11.2 ms · ALTA · SGSR 0.75× · VR');
     });
+
+    test('exposes VR optical viewport margin presets & GPU pixel savings', () {
+      final settings = VrGraphicsComfortSettings();
+      expect(settings.vrViewportMarginPreset, VrViewportMarginPreset.standard);
+      expect(VrViewportMarginPreset.none.estimatedGpuPixelSavingsPercent, 0);
+      expect(
+        VrViewportMarginPreset.standard.estimatedGpuPixelSavingsPercent,
+        21,
+      );
+      expect(
+        VrViewportMarginPreset.comfortable.estimatedGpuPixelSavingsPercent,
+        33,
+      );
+      expect(
+        VrViewportMarginPreset.compact.estimatedGpuPixelSavingsPercent,
+        44,
+      );
+
+      settings.vrViewportMarginPreset = VrViewportMarginPreset.compact;
+      expect(settings.vrViewportMarginPreset, VrViewportMarginPreset.compact);
+      settings.resetToDefaults();
+      expect(settings.vrViewportMarginPreset, VrViewportMarginPreset.standard);
+    });
+  });
+
+  group('VrStereoSafeViewportFrame', () {
+    testWidgets(
+      'applies pure-black optical padding in VR stereo, prevents double-padding, '
+      'absorbs notch insets, and stays full-bleed in 1D handheld mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(1000, 500);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final settings = VrGraphicsComfortSettings();
+        Size? observedSize;
+        EdgeInsets? observedPadding;
+
+        Widget buildProbe({required bool isStereo}) {
+          return MediaQuery(
+            data: const MediaQueryData(
+              size: Size(1000, 500),
+              padding: EdgeInsets.only(left: 32, top: 10),
+            ),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Center(
+                child: SizedBox(
+                  width: 1000,
+                  height: 500,
+                  child: VrStereoSafeViewportFrame(
+                    isStereoOverride: isStereo,
+                    settings: settings,
+                    // Nested frame must NOT double-pad.
+                    child: VrStereoSafeViewportFrame(
+                      isStereoOverride: isStereo,
+                      settings: settings,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          observedSize = constraints.biggest;
+                          observedPadding = MediaQuery.paddingOf(context);
+                          return const SizedBox.expand();
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        // 1) 1D handheld -> 0 px margin, full-bleed 1000x500.
+        await tester.pumpWidget(buildProbe(isStereo: false));
+        expect(find.byKey(const ValueKey('vr_stereo_safe_viewport_frame')), findsNothing);
+        expect(observedSize, const Size(1000, 500));
+        expect(observedPadding, const EdgeInsets.only(left: 32, top: 10));
+
+        // 2) VR stereo (standard 6% X, 5% Y) -> 60 px X & 25 px Y pure OLED black border.
+        await tester.pumpWidget(buildProbe(isStereo: true));
+        expect(find.byKey(const ValueKey('vr_stereo_safe_viewport_frame')), findsOneWidget);
+        expect(observedSize, const Size(880, 450));
+        // 32 px notch & 10 px top inset fully absorbed by 60x25 black border.
+        expect(observedPadding, EdgeInsets.zero);
+
+        // 3) Live change to comfortable (10% X, 8% Y) -> 800x420.
+        settings.vrViewportMarginPreset = VrViewportMarginPreset.comfortable;
+        await tester.pump();
+        expect(observedSize, const Size(800, 420));
+
+        // 4) Live change to none (0%) -> full-bleed 1000x500.
+        settings.vrViewportMarginPreset = VrViewportMarginPreset.none;
+        await tester.pump();
+        expect(find.byKey(const ValueKey('vr_stereo_safe_viewport_frame')), findsNothing);
+        expect(observedSize, const Size(1000, 500));
+      },
+    );
   });
 }

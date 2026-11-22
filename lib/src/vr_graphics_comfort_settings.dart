@@ -40,6 +40,55 @@ enum VrTurnMode {
   bool get isSnap => snapDegrees > 0;
 }
 
+/// Optical safe-area inset applied around the stereoscopic VR viewport on pure
+/// OLED black (`#000000`).
+///
+/// Modern 19.5:9–21:9 smartphone displays extend past the physical lens cone of
+/// Cardboard / VR-Box / BoboVR headsets. Insetting the stereo frame into the
+/// lens sweet spot simultaneously:
+/// 1. Keeps 100% of the VR world, HUD, portals, and cinema screens visible
+///    inside the headset lenses without corner clipping.
+/// 2. Physically shrinks Impeller / Flutter GPU offscreen eye surfaces and
+///    post-process shaders, lowering GPU pixel fill-rate and thermal load.
+/// 3. Keeps outer OLED border pixels powered off (`0 mW`).
+///
+/// Always ignored (`0 px` padding) in 1D monoscopic handheld mode.
+enum VrViewportMarginPreset {
+  /// Edge-to-edge full display (`0%` margin, `0%` GPU pixel savings).
+  none('0% Completo', 0.0, 0.0),
+
+  /// Balanced default for 20:9 phones in Cardboard/VR headsets (`6%` X, `5%` Y,
+  /// ~`21%` fewer shaded GPU pixels and near-1:1 per-eye optical aspect).
+  standard('6% Óptimo', 0.06, 0.05),
+
+  /// Deeper lens-cup comfort (`10%` X, `8%` Y, ~`33%` fewer shaded GPU pixels).
+  comfortable('10% Cómodo', 0.10, 0.08),
+
+  /// Compact optical sweet-spot + peak thermal/FPS headroom (`14%` X, `11%` Y,
+  /// ~`44%` fewer shaded GPU pixels).
+  compact('14% Compacto', 0.14, 0.11);
+
+  const VrViewportMarginPreset(
+    this.shortLabelEs,
+    this.horizontalFraction,
+    this.verticalFraction,
+  );
+
+  final String shortLabelEs;
+  final double horizontalFraction;
+  final double verticalFraction;
+
+  /// Active stereo render area relative to the full screen `(0..1]`.
+  double get activeAreaFraction =>
+      (1.0 - 2.0 * horizontalFraction) * (1.0 - 2.0 * verticalFraction);
+
+  /// Approximate percentage of GPU fragments saved outside the lens cone.
+  int get estimatedGpuPixelSavingsPercent =>
+      ((1.0 - activeAreaFraction) * 100.0).round();
+
+  bool get hasMargin => horizontalFraction > 0.0 || verticalFraction > 0.0;
+}
+
 /// Compact real-time render telemetry published at ~2 Hz when the user enables
 /// the optional performance HUD (`showPerformanceHud`).
 @immutable
@@ -98,13 +147,16 @@ class VrGraphicsComfortSettings extends ChangeNotifier {
     bool handheldGyroAimEnabled = false,
     bool showPerformanceHud = false,
     bool crispHandheldBoost = true,
+    VrViewportMarginPreset vrViewportMarginPreset =
+        VrViewportMarginPreset.standard,
   }) : _qualityOverride = qualityOverride,
        _sgsrMode = sgsrMode,
        _turnMode = turnMode,
        _comfortVignetteEnabled = comfortVignetteEnabled,
        _handheldGyroAimEnabled = handheldGyroAimEnabled,
        _showPerformanceHud = showPerformanceHud,
-       _crispHandheldBoost = crispHandheldBoost;
+       _crispHandheldBoost = crispHandheldBoost,
+       _vrViewportMarginPreset = vrViewportMarginPreset;
 
   /// Process-wide singleton observed by `StereoSceneView` and Settings.
   static final VrGraphicsComfortSettings instance = VrGraphicsComfortSettings();
@@ -116,6 +168,7 @@ class VrGraphicsComfortSettings extends ChangeNotifier {
   bool _handheldGyroAimEnabled;
   bool _showPerformanceHud;
   bool _crispHandheldBoost;
+  VrViewportMarginPreset _vrViewportMarginPreset;
 
   /// Updated at ~2 Hz exclusively while [showPerformanceHud] is enabled.
   final ValueNotifier<VrLiveFrameMetrics> telemetry =
@@ -128,6 +181,7 @@ class VrGraphicsComfortSettings extends ChangeNotifier {
   bool get handheldGyroAimEnabled => _handheldGyroAimEnabled;
   bool get showPerformanceHud => _showPerformanceHud;
   bool get crispHandheldBoost => _crispHandheldBoost;
+  VrViewportMarginPreset get vrViewportMarginPreset => _vrViewportMarginPreset;
 
   set qualityOverride(VrQualityTier? value) {
     if (_qualityOverride == value) return;
@@ -171,6 +225,12 @@ class VrGraphicsComfortSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  set vrViewportMarginPreset(VrViewportMarginPreset value) {
+    if (_vrViewportMarginPreset == value) return;
+    _vrViewportMarginPreset = value;
+    notifyListeners();
+  }
+
   /// Applies multiple fields in a single notification (e.g. restoring persisted
   /// user preferences at startup).
   void apply({
@@ -182,6 +242,7 @@ class VrGraphicsComfortSettings extends ChangeNotifier {
     bool? handheldGyroAimEnabled,
     bool? showPerformanceHud,
     bool? crispHandheldBoost,
+    VrViewportMarginPreset? vrViewportMarginPreset,
   }) {
     var changed = false;
     if (clearQualityOverride && _qualityOverride != null) {
@@ -219,6 +280,11 @@ class VrGraphicsComfortSettings extends ChangeNotifier {
     if (crispHandheldBoost != null &&
         _crispHandheldBoost != crispHandheldBoost) {
       _crispHandheldBoost = crispHandheldBoost;
+      changed = true;
+    }
+    if (vrViewportMarginPreset != null &&
+        _vrViewportMarginPreset != vrViewportMarginPreset) {
+      _vrViewportMarginPreset = vrViewportMarginPreset;
       changed = true;
     }
     if (changed) notifyListeners();
@@ -286,6 +352,7 @@ class VrGraphicsComfortSettings extends ChangeNotifier {
       handheldGyroAimEnabled: false,
       showPerformanceHud: false,
       crispHandheldBoost: true,
+      vrViewportMarginPreset: VrViewportMarginPreset.standard,
     );
   }
 }
