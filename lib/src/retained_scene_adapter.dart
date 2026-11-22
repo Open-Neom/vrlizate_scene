@@ -9,7 +9,9 @@ import 'package:flutter_scene/scene.dart' as fs;
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart' as core;
 
+import 'pbr_texture_library.dart';
 import 'vr_mesh_tangents.dart';
+import 'vr_texture_budget.dart';
 
 /// GPU resource boundary. Override in tests, or use [headless], to exercise
 /// scene synchronization without pretending a Flutter GPU context exists.
@@ -28,6 +30,25 @@ abstract class VrRetainedResourceFactory {
   /// factory has no GPU.
   Future<fs.Texture2D?> createTexture(ui.Image image, {bool normal = false}) =>
       Future<fs.Texture2D?>.value(null);
+
+  /// Whether this factory can cook photo-scanned PBR asset sets directly into
+  /// hardware-compressed KTX2 (`ASTC 4×4`/`ETC2`/`BC`) with Toksvig specular
+  /// anti-aliasing and packed crevice AO via [PbrTextureLibrary].
+  bool get supportsPhotoKtx2 => false;
+
+  /// Applies a 3-map photo-scanned PBR asset set (`Color`, `NormalGL`,
+  /// `Roughness`) through [PbrTextureLibrary.applyAssetMaps]. Returns `false`
+  /// when unavailable so the adapter falls back to raw `VRTexture` uploads.
+  Future<bool> applyPhotoPbrAssetSet(
+    fs.Material? target, {
+    required PbrAssetSet assetSet,
+    required bool Function() isCurrent,
+    required double normalScale,
+    required double metallic,
+    required vm.Vector2 colorTiles,
+    required vm.Vector2 normalTiles,
+    required vm.Vector2 mrTiles,
+  }) async => false;
   Future<fs.Mesh?> createSurface(VrRetainedSurface surface);
   void setAmbient(fs.Scene? scene, vm.Vector3 radiance);
 
@@ -210,6 +231,39 @@ class VrRetainedGpuResources extends VrRetainedResourceFactory {
         content: normal ? fs.TextureContent.normal : fs.TextureContent.color,
         sampling: const fs.TextureSampling(maxAnisotropy: 8),
       );
+
+  @override
+  bool get supportsPhotoKtx2 => fs.Scene.isReadyToRender;
+
+  @override
+  Future<bool> applyPhotoPbrAssetSet(
+    fs.Material? target, {
+    required PbrAssetSet assetSet,
+    required bool Function() isCurrent,
+    required double normalScale,
+    required double metallic,
+    required vm.Vector2 colorTiles,
+    required vm.Vector2 normalTiles,
+    required vm.Vector2 mrTiles,
+  }) async {
+    if (target is! fs.PhysicallyBasedMaterial || !fs.Scene.isReadyToRender) {
+      return false;
+    }
+    target
+      ..baseColorTextureTransform = fs.TextureTransform(scale: colorTiles)
+      ..normalTextureTransform = fs.TextureTransform(scale: normalTiles)
+      ..metallicRoughnessTextureTransform = fs.TextureTransform(scale: mrTiles);
+    return PbrTextureLibrary.applyAssetMaps(
+      target,
+      assetSet,
+      isCurrent: isCurrent,
+      normalScale: normalScale,
+      roughnessFactor: 1.0,
+      metallicFactor: metallic,
+      role: VrTextureRole.heroSurface,
+      packPhotoOrm: true,
+    );
+  }
 
   @override
   Future<fs.Mesh> createSurface(VrRetainedSurface surface) async {
@@ -935,8 +989,82 @@ class VrRetainedSceneAdapter {
 
   /// Binds PBR maps (base color, normal, metallic-roughness, emission, AO) to
   /// the GPU material, uploading each [core.VRTexture] once per adapter.
+  ///
+  /// When a 3-map photo-scanned [core.PBRMaterial] carries asset paths
+  /// (`Color`, `NormalGL`, `Roughness`) and the GPU factory supports KTX2
+  /// cooking, routes automatically through [PbrTextureLibrary.applyAssetMaps]
+  /// for coupled Toksvig specular anti-aliasing, packed crevice AO, and
+  /// hardware `ASTC 4×4`/`ETC2`/`BC` compression (4×–16× lower VRAM).
   void _syncTextures(_MaterialEntry entry, core.VRMaterial source) {
     final target = entry.material;
+    final normalScale = source is core.PBRMaterial ? source.normalScale : 1.0;
+    final aoIntensity = source is core.PBRMaterial ? source.aoIntensity : 1.0;
+
+    if (resources.supportsPhotoKtx2 &&
+        source is core.PBRMaterial &&
+        target is fs.PhysicallyBasedMaterial &&
+        source.emissionMap == null &&
+        source.aoMap == null) {
+      final cTex = source.colorMap ?? source.map;
+      final nTex = source.normalMap;
+      final mrTex = source.metallicRoughnessMap;
+      final cPath = cTex?.assetPath;
+      final nPath = nTex?.assetPath;
+      final mrPath = mrTex?.assetPath;
+      if (cPath != null &&
+          cPath.isNotEmpty &&
+          nPath != null &&
+          nPath.isNotEmpty &&
+          mrPath != null &&
+          mrPath.isNotEmpty) {
+        final key =
+            '$cPath|$nPath|$mrPath|${cTex!.repeatU}:${cTex.repeatV}|'
+            '${nTex!.repeatU}:${nTex.repeatV}|${mrTex!.repeatU}:${mrTex.repeatV}';
+        if (entry.photoKtx2Key == key) {
+          target
+            ..normalScale = normalScale
+            ..occlusionStrength = aoIntensity.clamp(0.0, 1.0);
+          if (entry.photoKtx2Applied || entry.photoKtx2Pending) return;
+        } else {
+          entry
+            ..photoKtx2Key = key
+            ..photoKtx2Applied = false
+            ..photoKtx2Pending = true;
+          final generation = ++entry.textureGeneration;
+          final assetSet = PbrAssetSet(
+            colorAsset: cPath,
+            normalAsset: nPath,
+            roughnessAsset: mrPath,
+          );
+          late Future<void> work;
+          work = () async {
+            var ok = false;
+            try {
+              ok = await resources.applyPhotoPbrAssetSet(
+                target,
+                assetSet: assetSet,
+                isCurrent: () =>
+                    !_disposed && entry.textureGeneration == generation,
+                normalScale: normalScale,
+                metallic: source.metallic,
+                colorTiles: vm.Vector2(cTex.repeatU, cTex.repeatV),
+                normalTiles: vm.Vector2(nTex.repeatU, nTex.repeatV),
+                mrTiles: vm.Vector2(mrTex.repeatU, mrTex.repeatV),
+              );
+            } on Object {
+              ok = false;
+            }
+            if (_disposed || entry.textureGeneration != generation) return;
+            entry
+              ..photoKtx2Pending = false
+              ..photoKtx2Applied = ok;
+          }().whenComplete(() => _pending.remove(work));
+          _pending.add(work);
+          return;
+        }
+      }
+    }
+
     // A map still loading (VRTexture.loadAsset is async) is treated as
     // absent and picked up by the sync after it lands.
     core.VRTexture? ready(core.VRTexture? map) =>
@@ -956,8 +1084,6 @@ class VrRetainedSceneAdapter {
     final aoMap = ready(
       source is core.PBRMaterial ? source.aoMap : null,
     );
-    final normalScale = source is core.PBRMaterial ? source.normalScale : 1.0;
-    final aoIntensity = source is core.PBRMaterial ? source.aoIntensity : 1.0;
     if (identical(entry.colorMap, colorMap) &&
         identical(entry.normalMap, normalMap) &&
         identical(entry.metallicRoughnessMap, mrMap) &&
@@ -1230,6 +1356,9 @@ class _MaterialEntry {
   core.VRTexture? emissionMap;
   core.VRTexture? aoMap;
   int textureGeneration = 0;
+  String? photoKtx2Key;
+  bool photoKtx2Applied = false;
+  bool photoKtx2Pending = false;
 }
 
 double _linear(double value) => value <= 0.04045
