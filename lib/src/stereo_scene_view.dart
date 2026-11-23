@@ -420,6 +420,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   int _lastSwimStrokeCount = 0;
   bool _mudraWalkWasEmitting = false;
   int _lastMudraStepCount = 0;
+  bool _mudraLookWasEmitting = false;
   final Map<String, dynamic> _beaconHandPointerPayload = <String, dynamic>{};
   bool _ownedHeadTrackerStarted = false;
   bool _appResumed =
@@ -1362,6 +1363,20 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         _input.state.handleEvent(navEvent);
       }
     }
+    if (mudraState.worldTurn.isTurning || _mudraLookWasEmitting) {
+      _mudraLookWasEmitting = mudraState.worldTurn.isTurning;
+      final lookEvent = mudraState.toLookInputEvent();
+      if (_activeArbiter != null) {
+        _activeArbiter!.emit(
+          type: lookEvent.type,
+          source: lookEvent.source,
+          data: lookEvent.data,
+          active: lookEvent.active,
+        );
+      } else {
+        _input.state.handleEvent(lookEvent);
+      }
+    }
     final mudraCmd = mudraState.triggeredEvent;
     if (mudraCmd != null) {
       if (view.enableHaptics) HapticFeedback.heavyImpact();
@@ -1387,6 +1402,34 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           }
         case VrMudraSemanticAction.togglePassthrough:
           vrOnMudraPassthroughToggle?.call();
+        case VrMudraSemanticAction.anjaliGreet:
+          vrOnMudraAnjaliGreet?.call();
+          final ev = mudraCmd.toVrInputEvent();
+          if (ev != null) {
+            if (_activeArbiter != null) {
+              _activeArbiter!.emit(
+                type: ev.type,
+                source: ev.source,
+                data: ev.data,
+              );
+            } else {
+              _input.state.handleEvent(ev);
+            }
+          }
+        case VrMudraSemanticAction.hakiniInvokeItzli:
+          vrOnMudraHakiniItzli?.call();
+          final ev = mudraCmd.toVrInputEvent();
+          if (ev != null) {
+            if (_activeArbiter != null) {
+              _activeArbiter!.emit(
+                type: ev.type,
+                source: ev.source,
+                data: ev.data,
+              );
+            } else {
+              _input.state.handleEvent(ev);
+            }
+          }
         case VrMudraSemanticAction.confirmSelect:
         case VrMudraSemanticAction.recenterView:
         case VrMudraSemanticAction.jump:
@@ -1409,13 +1452,14 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     // 1c. Two-hand depth breaststroke ("Nado Espacial 3D") locomotion:
     //     Bring both hands together -> push forward into depth -> spread wide
     //     & pull back to glide forward smoothly across any VR world!
-    //     Suppressed whenever Dhyana stacked-hand gate, finger-walk, or a
-    //     discrete eMudra is actively engaged to avoid any gesture collision.
+    //     Suppressed whenever Dhyana stacked-hand gate, finger-walk, Chakra-Turn,
+    //     or a discrete eMudra is actively engaged to avoid any gesture collision.
     final swimSuppressedByMudra =
         mudraState.gate.stackedDetected ||
         mudraState.gate.justToggled ||
         mudraState.walk.isMoving ||
         mudraState.walk.stanceReady ||
+        mudraState.worldTurn.active ||
         mudraState.chargingRule != null;
     final swimUpdate = _swimDetector.update(
       leftHeadRel: leftHand?.isTracked == true

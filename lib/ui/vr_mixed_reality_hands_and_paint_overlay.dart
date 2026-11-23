@@ -1166,6 +1166,55 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       }
     }
 
+    // C2. Chakra-Turn Golden Astrolabe Halo ("Girar el Mundo" bimanual Look).
+    final worldTurn = mudraState.worldTurn;
+    if (mudraState.isArmed && worldTurn.active) {
+      final anchorPt = Offset(
+        worldTurn.anchorNormX.clamp(0.10, 0.90) * size.width,
+        worldTurn.anchorNormY.clamp(0.14, 0.86) * size.height,
+      );
+      final currentPt = Offset(
+        worldTurn.currentNormX.clamp(0.06, 0.94) * size.width,
+        worldTurn.currentNormY.clamp(0.08, 0.92) * size.height,
+      );
+      const gold = Color(0xFFFBBF24);
+      canvas.drawCircle(
+        anchorPt,
+        24.0,
+        Paint()
+          ..color = gold.withValues(alpha: 0.16)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0),
+      );
+      canvas.drawCircle(
+        anchorPt,
+        22.0,
+        Paint()
+          ..color = gold.withValues(alpha: 0.78)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+      canvas.drawLine(
+        anchorPt,
+        currentPt,
+        Paint()
+          ..color = gold.withValues(alpha: 0.92)
+          ..strokeWidth = 2.6
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawCircle(currentPt, 5.5, Paint()..color = gold);
+      final deg = (worldTurn.cumulativeYawRadians * 180.0 / math.pi).round();
+      _paintMicroPill(
+        canvas,
+        center: Offset(size.width * 0.5, size.height * 0.78),
+        maxWidth: size.width * 0.86,
+        text: worldTurn.isTurning
+            ? '🌀 Chakra-Turn · Girando Mundo ($deg°)'
+            : '👌🌀 Mueve la otra mano para girar el mundo',
+        borderColor: gold,
+        textColor: const Color(0xFFFEF3C7),
+      );
+    }
+
     // D. Compact top status micro-pill: live 5-finger signature when armed, or
     //    unobtrusive stacked-hands arming hint when both hands are visible.
     final hasDualSummary =

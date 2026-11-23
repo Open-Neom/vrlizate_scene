@@ -83,3 +83,11 @@ ValueNotifier<VrMudraFrameState> get vrActiveMudraState =>
 /// Global hook registered by the host app so holding the **Abhaya Open Palm**
 /// eMudra toggles/cycles real-world camera Passthrough from any scene.
 VoidCallback? vrOnMudraPassthroughToggle;
+
+/// Global hook registered by the host app so holding **Anjali (Namaste)**
+/// invokes a warm greeting or sanctuary aura feedback.
+VoidCallback? vrOnMudraAnjaliGreet;
+
+/// Global hook registered by the host app so holding **Hakini (Fingertip Sphere)**
+/// wakes Itzli / SAIA voice assistance from any experience.
+VoidCallback? vrOnMudraHakiniItzli;
