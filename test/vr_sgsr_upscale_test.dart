@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -166,6 +168,17 @@ void main() {
       cfgNotifier.value = null;
       await tester.pump();
       expect(_StatefulSceneProbeState.initCount, 1);
+    },
+  );
+
+  test(
+    'vr_sgsr1_upscale.frag relies on Impeller unified UVs without manual GLES Y-flip',
+    () {
+      final shaderSource = File(
+        'shaders/vr_sgsr1_upscale.frag',
+      ).readAsStringSync();
+      expect(shaderSource, isNot(contains('#ifdef IMPELLER_TARGET_OPENGLES')));
+      expect(shaderSource, isNot(contains('uv.y = 1.0 - uv.y')));
     },
   );
 }

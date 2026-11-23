@@ -30,12 +30,13 @@ uniform sampler2D u_texture_input;
 
 out vec4 fragColor;
 
+// Impeller's ui.ImageFilter.shader already unifies FlutterFragCoord() and
+// u_texture_input Y coordinates across Vulkan, Metal, and OpenGLES (same
+// convention as Flutter's built-in stretch_effect.frag). Do NOT invert uv.y
+// under IMPELLER_TARGET_OPENGLES or the stereo 3D scene flips upside down on
+// OpenGLES devices (e.g. Motorola Edge 20 Lite).
 vec2 toBackendUv(vec2 fullUv) {
-  vec2 uv = clamp(fullUv, vec2(0.0005), vec2(0.9995));
-#ifdef IMPELLER_TARGET_OPENGLES
-  uv.y = 1.0 - uv.y;
-#endif
-  return uv;
+  return clamp(fullUv, vec2(0.0005), vec2(0.9995));
 }
 
 vec2 eyeToScreenUv(vec2 eyeUv, bool isLeft, bool isStereo) {
