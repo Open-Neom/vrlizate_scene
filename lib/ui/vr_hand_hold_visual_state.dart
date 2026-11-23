@@ -91,3 +91,15 @@ VoidCallback? vrOnMudraAnjaliGreet;
 /// Global hook registered by the host app so holding **Hakini (Fingertip Sphere)**
 /// wakes Itzli / SAIA voice assistance from any experience.
 VoidCallback? vrOnMudraHakiniItzli;
+
+/// Global query registered by the host app reporting whether a blocking system
+/// confirmation modal (such as «¿Regresar al Home de VRlizate?») is open.
+bool Function()? vrIsSystemModalOpen;
+
+/// Global hook invoked on hand Pinch Tap or `👌 Gyan Confirm` when a system
+/// modal is open; returns `true` if the modal consumed the confirmation.
+bool Function()? vrOnSystemModalConfirm;
+
+/// Global hook invoked on hand Double Pinch or `✊✊ Vajra Back` when a system
+/// modal is open; returns `true` if the modal consumed the cancel/dismiss.
+bool Function()? vrOnSystemModalCancel;

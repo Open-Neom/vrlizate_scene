@@ -1244,9 +1244,16 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
 
     final airPainting = trackedHands?.airPaintActive ?? false;
+    final systemModalOpen = vrIsSystemModalOpen?.call() == true;
+    final prevMudra = vrSharedMudraEngine.latestState;
+    final mudraOwnsHoldGestures =
+        prevMudra.isArmed || prevMudra.gate.holdProgress > 0.03;
+
     for (final pinch in emittedPinches) {
-      final consumed = _dispatchHandPinchEvent(pinch);
-      if (view.onHandPinchEvent != null) {
+      final consumed = systemModalOpen
+          ? false
+          : _dispatchHandPinchEvent(pinch);
+      if (!systemModalOpen && view.onHandPinchEvent != null) {
         view.onHandPinchEvent!(
           pinch,
           _input.ray,
@@ -1262,6 +1269,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           indexSecondaryDoubleTapFired = true;
         } else if (pinch.kind == VrPinchGestureKind.holdProgress &&
             !airPainting &&
+            !systemModalOpen &&
+            !mudraOwnsHoldGestures &&
             (pinch.isDoublePinchHold || !_pinchGrabController.isGrabbing)) {
           nextHoldHud = VrHandHoldVisualState(
             active: true,
@@ -1274,6 +1283,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           );
         } else if (pinch.kind == VrPinchGestureKind.holdCommit &&
             !airPainting &&
+            !systemModalOpen &&
+            !mudraOwnsHoldGestures &&
             (pinch.isDoublePinchHold || !_pinchGrabController.isGrabbing)) {
           if (pinch.isDoublePinchHold) {
             commitBackHold = true;
@@ -1386,6 +1397,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         case VrMudraSemanticAction.toggleMenu:
           vrOnHandMenuHoldCommit?.call();
         case VrMudraSemanticAction.backExit:
+          if (systemModalOpen && vrOnSystemModalCancel?.call() == true) {
+            break;
+          }
           if (vrOnHandBackHoldCommit != null) {
             vrOnHandBackHoldCommit!();
           } else {
@@ -1433,6 +1447,21 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
             }
           }
         case VrMudraSemanticAction.confirmSelect:
+          if (systemModalOpen && vrOnSystemModalConfirm?.call() == true) {
+            break;
+          }
+          final confirmEv = mudraCmd.toVrInputEvent();
+          if (confirmEv != null) {
+            if (_activeArbiter != null) {
+              _activeArbiter!.emit(
+                type: confirmEv.type,
+                source: confirmEv.source,
+                data: confirmEv.data,
+              );
+            } else {
+              _input.state.handleEvent(confirmEv);
+            }
+          }
         case VrMudraSemanticAction.recenterView:
         case VrMudraSemanticAction.jump:
         case VrMudraSemanticAction.customCommand:
@@ -1617,9 +1646,33 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
     }
 
+    // Suppress accidental pinch clicks while actively walking / turning / gating
+    // with eMudras so finger movement never double-triggers NPCs or wall cards.
+    final suppressPinchClicksForMudra =
+        mudraState.walk.isMoving ||
+        mudraState.walk.stanceReady ||
+        mudraState.worldTurn.active ||
+        mudraState.gate.stackedDetected;
+
+    // Hands-free escape/confirmation when a blocking system modal (e.g. Exit to
+    // Home) is open: single Pinch confirms, Double Pinch cancels — never trapped!
+    if (systemModalOpen) {
+      if (indexPrimaryTapFired && !suppressPinchClicksForMudra) {
+        if (vrOnSystemModalConfirm?.call() == true && view.enableHaptics) {
+          HapticFeedback.heavyImpact();
+        }
+      } else if (indexSecondaryDoubleTapFired && !suppressPinchClicksForMudra) {
+        if (vrOnSystemModalCancel?.call() == true && view.enableHaptics) {
+          HapticFeedback.mediumImpact();
+        }
+      }
+      return;
+    }
+
     // Mouse-style Primary Click (single Pinch tap) & Secondary Click (Double Pinch).
     if (indexPrimaryTapFired &&
         !indexPinchConsumed &&
+        !suppressPinchClicksForMudra &&
         !_pinchGrabController.isGrabbing) {
       if (_activeArbiter != null) {
         _activeArbiter!.emit(
@@ -1642,6 +1695,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
     } else if (indexSecondaryDoubleTapFired &&
         !indexPinchConsumed &&
+        !suppressPinchClicksForMudra &&
         !_pinchGrabController.isGrabbing) {
       if (view.enableHaptics) HapticFeedback.mediumImpact();
       if (_activeArbiter != null) {

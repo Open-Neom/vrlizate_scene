@@ -1224,19 +1224,14 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     final topY = hasDualSummary ? 44.0 : 22.0;
 
     if (mudraState.isArmed) {
-      final lCode = mudraState.left.isTracked ? 'I:${mudraState.left.digitsCode}' : '';
-      final rCode = mudraState.right.isTracked ? 'D:${mudraState.right.digitsCode}' : '';
-      final codes = [lCode, rCode].where((s) => s.isNotEmpty).join(' · ');
-      final topoTag = mudraState.topology.shortTag != '—'
-          ? '[${mudraState.topology.labelEs}] '
+      final topoTag = mudraState.topology.isMultiView
+          ? '${mudraState.topology.shortTag} · '
           : '';
-      final pillText = codes.isNotEmpty
-          ? '🪷 ${topoTag}ON · $codes'
-          : '🪷 ${topoTag}eMudras ON';
+      final pillText = '🪷 ${topoTag}eMudras ON';
       _paintMicroPill(
         canvas,
         center: Offset(size.width * 0.5, topY),
-        maxWidth: size.width * 0.88,
+        maxWidth: size.width * 0.72,
         text: pillText,
         borderColor: mudraState.topology.isMultiView
             ? const Color(0xFF00E5FF)
@@ -1247,14 +1242,11 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         gate.holdProgress <= 0.03 &&
         hands.left?.isTracked == true &&
         hands.right?.isTracked == true) {
-      final topoHint = mudraState.topology.shortTag != '—'
-          ? '${mudraState.topology.labelEs} · '
-          : '';
       _paintMicroPill(
         canvas,
         center: Offset(size.width * 0.5, topY),
-        maxWidth: size.width * 0.88,
-        text: '🪷 ${topoHint}Junta una mano sobre otra para activar eMudras',
+        maxWidth: size.width * 0.78,
+        text: '🪷 Junta ambas manos para activar eMudras',
         borderColor: const Color(0xFF38BDF8),
         textColor: const Color(0xFFE0F2FE),
       );
@@ -1269,28 +1261,29 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     required Color color,
     required String label,
   }) {
+    final compactRadius = (radius * 0.82).clamp(20.0, 28.0);
     canvas.drawCircle(
       center,
-      radius,
-      Paint()..color = const Color(0xAA061524),
+      compactRadius,
+      Paint()..color = const Color(0x4A061524),
     );
     canvas.drawCircle(
       center,
-      radius,
+      compactRadius,
       Paint()
-        ..color = Colors.white12
+        ..color = Colors.white24
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 4.0,
+        ..strokeWidth = 3.0,
     );
     canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
+      Rect.fromCircle(center: center, radius: compactRadius),
       -math.pi * 0.5,
       math.pi * 2.0 * progress.clamp(0.0, 1.0),
       false,
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 4.6
+        ..strokeWidth = 3.8
         ..strokeCap = StrokeCap.round,
     );
     final tp = TextPainter(
@@ -1298,7 +1291,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         text: label,
         style: const TextStyle(
           color: Colors.white,
-          fontSize: 9.8,
+          fontSize: 9.4,
           fontWeight: FontWeight.w800,
           shadows: <Shadow>[Shadow(color: Colors.black87, blurRadius: 4)],
         ),
@@ -1307,7 +1300,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     )..layout();
     tp.paint(
       canvas,
-      Offset(center.dx - tp.width * 0.5, center.dy + radius + 6.0),
+      Offset(center.dx - tp.width * 0.5, center.dy + compactRadius + 5.0),
     );
   }
 
@@ -2177,6 +2170,12 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         3.0 * scale,
         Paint()..color = Colors.white.withValues(alpha: 0.96),
       );
+    }
+
+    // Keep bottom HUD clutter-free while eMudras is armed (unless actively
+    // grabbing a 3D prop or Air Painting).
+    if (mudraState.isArmed && grabbedObjectLabel == null && !airPaintActive) {
+      return;
     }
 
     final depthCm = (hand.palmDepthMeters * 100).round();
