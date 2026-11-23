@@ -1333,6 +1333,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         coarsePosture: s.posture,
         coarseOpenness: s.openness,
         coarsePinching: s.isPinching,
+        remoteObservations: s.multiViewMudraObservations,
       );
     }
 

@@ -125,6 +125,7 @@ export 'package:vrlizate/vrlizate.dart'
         VrCanonicalEMudra,
         VrOpticalZoomCurve,
         VrHandMudraSignature,
+        VrCompactMudraSample,
         VrCustomEMudraBinding,
         VrEMudraCameraObservation,
         VrEMudraFusionState,

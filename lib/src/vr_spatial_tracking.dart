@@ -5,7 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart'
-    show CameraRig, RotationTarget, VrHandPosture, VrPinchFinger;
+    show
+        CameraRig,
+        RotationTarget,
+        VrCompactMudraSample,
+        VrHandPosture,
+        VrPinchFinger;
 
 import 'stereo_head_rig.dart';
 
@@ -115,6 +120,8 @@ class VrTrackedHandSample {
     Map<VrPinchFinger, double> fingerPinchStrengths =
         const <VrPinchFinger, double>{},
     List<vm.Vector3>? landmarks21Normalized,
+    List<VrCompactMudraSample> multiViewMudraObservations =
+        const <VrCompactMudraSample>[],
   }) : _headRelativeMeters = headRelativeMeters.clone(),
        _pinchTipHeadRelativeMeters =
            pinchTipHeadRelativeMeters?.clone() ?? headRelativeMeters.clone(),
@@ -134,7 +141,10 @@ class VrTrackedHandSample {
            ? List<vm.Vector3>.unmodifiable(
                landmarks21Normalized.map((p) => p.clone()),
              )
-           : null;
+           : null,
+       multiViewMudraObservations = List<VrCompactMudraSample>.unmodifiable(
+         multiViewMudraObservations,
+       );
 
   final vm.Vector3 _headRelativeMeters;
   final vm.Vector3 _pinchTipHeadRelativeMeters;
@@ -165,6 +175,11 @@ class VrTrackedHandSample {
 
   /// Optional 21 normalized MediaPipe hand landmarks (`x, y` in `0..1`, `z` rel).
   final List<vm.Vector3>? landmarks21Normalized;
+
+  /// Optional compact edge-computed eMudra observations contributed by remote
+  /// camera nodes (`C3` Joystick upward palmar camera and/or `C_PC` Desktop Faro)
+  /// for 2D / 3D multi-view per-digit fusion inside `vrlizate_mudras`.
+  final List<VrCompactMudraSample> multiViewMudraObservations;
 
   vm.Vector3 get headRelativeMeters => _headRelativeMeters.clone();
 

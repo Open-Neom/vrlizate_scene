@@ -1227,26 +1227,34 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       final lCode = mudraState.left.isTracked ? 'I:${mudraState.left.digitsCode}' : '';
       final rCode = mudraState.right.isTracked ? 'D:${mudraState.right.digitsCode}' : '';
       final codes = [lCode, rCode].where((s) => s.isNotEmpty).join(' · ');
+      final topoTag = mudraState.topology.shortTag != '—'
+          ? '[${mudraState.topology.labelEs}] '
+          : '';
       final pillText = codes.isNotEmpty
-          ? '🪷 eMudras ON · $codes'
-          : '🪷 eMudras ON';
+          ? '🪷 ${topoTag}ON · $codes'
+          : '🪷 ${topoTag}eMudras ON';
       _paintMicroPill(
         canvas,
         center: Offset(size.width * 0.5, topY),
-        maxWidth: size.width * 0.86,
+        maxWidth: size.width * 0.88,
         text: pillText,
-        borderColor: const Color(0xFF34D399),
+        borderColor: mudraState.topology.isMultiView
+            ? const Color(0xFF00E5FF)
+            : const Color(0xFF34D399),
         textColor: const Color(0xFFD1FAE5),
       );
     } else if (!swimState.isActive &&
         gate.holdProgress <= 0.03 &&
         hands.left?.isTracked == true &&
         hands.right?.isTracked == true) {
+      final topoHint = mudraState.topology.shortTag != '—'
+          ? '${mudraState.topology.labelEs} · '
+          : '';
       _paintMicroPill(
         canvas,
         center: Offset(size.width * 0.5, topY),
-        maxWidth: size.width * 0.86,
-        text: '🪷 Junta una mano sobre otra para activar eMudras',
+        maxWidth: size.width * 0.88,
+        text: '🪷 ${topoHint}Junta una mano sobre otra para activar eMudras',
         borderColor: const Color(0xFF38BDF8),
         textColor: const Color(0xFFE0F2FE),
       );
