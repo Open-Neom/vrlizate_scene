@@ -140,7 +140,13 @@ export 'package:vrlizate/vrlizate.dart'
         VrHandLandmarks21,
         VrPinchEvent,
         VrPinchTapAndTypeDetector,
-        VrPinchTypeWordDecoder;
+        VrPinchTypeWordDecoder,
+        VrHandPosture,
+        VrHandGestureSnapshot,
+        VrHandLandmarks21GestureExt,
+        VrSwimPhase,
+        VrSwimLocomotionUpdate,
+        VrHandSwimLocomotionDetector;
 
 // 3D widgets live in their own module; re-exported here so existing
 // vrlizate_scene consumers (demos) keep working with a single import.

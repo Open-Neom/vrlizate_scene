@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:vrlizate/vrlizate.dart' show ControllerHand;
+import 'package:vrlizate/vrlizate.dart'
+    show ControllerHand, VrSwimLocomotionUpdate;
 
 /// Live visual charging state painted directly over the user's tracked hand
 /// during a stationary **Pinch on Hold** (holographic Mini-Menu charging until
@@ -61,3 +62,9 @@ VoidCallback? vrOnHandMenuHoldCommit;
 /// Global hook registered by the host app's navigation/menu controller so a
 /// **Double Pinch on Hold** performs Back / exits the current experience.
 VoidCallback? vrOnHandBackHoldCommit;
+
+/// Live two-hand depth breaststroke ("Nado Espacial 3D") locomotion state
+/// updated per frame by `StereoSceneView` and painted by
+/// `VrMixedRealityHandsAndPaintOverlay`.
+final ValueNotifier<VrSwimLocomotionUpdate> vrActiveSwimState =
+    ValueNotifier<VrSwimLocomotionUpdate>(VrSwimLocomotionUpdate.idle);

@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart'
-    show CameraRig, RotationTarget, VrPinchFinger;
+    show CameraRig, RotationTarget, VrHandPosture, VrPinchFinger;
 
 import 'stereo_head_rig.dart';
 
@@ -110,6 +110,8 @@ class VrTrackedHandSample {
     this.raised = false,
     this.pinchStrength = 0.0,
     this.activePinchFinger,
+    this.posture = VrHandPosture.unknown,
+    this.openness = 0.5,
     Map<VrPinchFinger, double> fingerPinchStrengths =
         const <VrPinchFinger, double>{},
     List<vm.Vector3>? landmarks21Normalized,
@@ -149,6 +151,13 @@ class VrTrackedHandSample {
   /// Dominant pinching finger when detected by a 21-point hand landmarker
   /// (defaults to `indexFinger` when scalar `pinchStrength` is active).
   final VrPinchFinger? activePinchFinger;
+
+  /// Classified semantic hand posture / ademán (`openPalm`, `fist`, `pinch`,
+  /// `pointing`, `thumbsUp`, `peace`, `rockOn`).
+  final VrHandPosture posture;
+
+  /// Normalized hand openness (`0.0` fist .. `1.0` spread open palm).
+  final double openness;
 
   /// Optional per-finger normalized pinch strengths (`0..1`) for Pinch Tap and
   /// multi-finger PinchType.

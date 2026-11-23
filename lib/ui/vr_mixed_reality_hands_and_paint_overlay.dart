@@ -2,7 +2,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math.dart' as vm;
-import 'package:vrlizate/vrlizate.dart' show ControllerHand, VrPinchFinger;
+import 'package:vrlizate/vrlizate.dart'
+    show
+        ControllerHand,
+        VrHandPosture,
+        VrPinchFinger,
+        VrSwimLocomotionUpdate,
+        VrSwimPhase;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart'
     show VrAvatarAppearance, VrAvatarSpecies;
 
@@ -206,6 +212,7 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
     this.activePaintColor = const Color(0xFF00E5FF),
     this.grabbedObjectLabel,
     this.handHoldState,
+    this.swimState,
     this.boundaryState,
     this.depthGrid,
     this.ipdMeters = VrSceneConstants.defaultIpdMeters,
@@ -244,6 +251,7 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
   final Color activePaintColor;
   final String? grabbedObjectLabel;
   final VrHandHoldVisualState? handHoldState;
+  final VrSwimLocomotionUpdate? swimState;
   final VrRoomBoundaryState? boundaryState;
   final VrRoomDepthGrid? depthGrid;
   final double ipdMeters;
@@ -490,6 +498,8 @@ class _VrMixedRealityHandsAndPaintOverlayState
                     widget.grabbedObjectLabel ??
                     vrActiveGrabbedObjectLabel.value,
                 handHoldState: widget.handHoldState ?? vrActiveHandHoldHud.value,
+                swimState: widget.swimState ?? vrActiveSwimState.value,
+                dualCameraSummary: widget.dualCameraSummary,
                 leftHoveringWidget: _leftHoveringWidget,
                 rightHoveringWidget: _rightHoveringWidget,
                 widgetTapFlash: recentTapActive,
@@ -688,6 +698,8 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     required this.airPaintActive,
     required this.grabbedObjectLabel,
     required this.handHoldState,
+    required this.swimState,
+    required this.dualCameraSummary,
     required this.leftHoveringWidget,
     required this.rightHoveringWidget,
     required this.widgetTapFlash,
@@ -704,6 +716,8 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
   final bool airPaintActive;
   final String? grabbedObjectLabel;
   final VrHandHoldVisualState handHoldState;
+  final VrSwimLocomotionUpdate swimState;
+  final String? dualCameraSummary;
   final bool leftHoveringWidget;
   final bool rightHoveringWidget;
   final bool widgetTapFlash;
@@ -858,25 +872,169 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
 
     // 3. Stereoscopic Left & Right volumetric avatar-personalized 3D hands.
     final hands = trackedHands;
-    if (hands == null || !hands.hasTrackedHand) return;
-    if (hands.left != null && hands.left!.isTracked) {
-      _paintVolumetricHand(
-        canvas,
-        size,
-        hands.left!,
-        isRight: false,
-        hoveringWidget: leftHoveringWidget,
-      );
+    if (hands != null && hands.hasTrackedHand) {
+      if (hands.left != null && hands.left!.isTracked) {
+        _paintVolumetricHand(
+          canvas,
+          size,
+          hands.left!,
+          isRight: false,
+          hoveringWidget: leftHoveringWidget,
+        );
+      }
+      if (hands.right != null && hands.right!.isTracked) {
+        _paintVolumetricHand(
+          canvas,
+          size,
+          hands.right!,
+          isRight: true,
+          hoveringWidget: rightHoveringWidget,
+        );
+      }
     }
-    if (hands.right != null && hands.right!.isTracked) {
-      _paintVolumetricHand(
-        canvas,
-        size,
-        hands.right!,
-        isRight: true,
-        hoveringWidget: rightHoveringWidget,
-      );
+
+    // 4. Two-hand depth breaststroke ("Nado Espacial 3D") aquatic wake HUD.
+    if (swimState.isActive) {
+      _paintSwimFeedback(canvas, size, hands);
     }
+
+    // 5. Subtle dual-camera fusion pill whenever Joystick 2D is actively
+    //    contributing hand/gesture calculations alongside the Visor.
+    final summary = dualCameraSummary;
+    if (summary != null &&
+        summary.isNotEmpty &&
+        summary.contains('Joystick') &&
+        hands != null &&
+        hands.hasTrackedHand) {
+      _paintDualCameraMicroBadge(canvas, size, summary);
+    }
+  }
+
+  void _paintSwimFeedback(
+    Canvas canvas,
+    Size size,
+    VrTrackedHandsSnapshot? hands,
+  ) {
+    final isPullingOrGliding =
+        swimState.phase == VrSwimPhase.pulling ||
+        swimState.phase == VrSwimPhase.gliding;
+    final accent = isPullingOrGliding
+        ? const Color(0xFF00E5FF)
+        : const Color(0xFF38BDF8);
+    Offset anchor = Offset(size.width * 0.5, size.height * 0.68);
+    if (hands?.left != null &&
+        hands?.right != null &&
+        hands!.left!.isTracked &&
+        hands.right!.isTracked) {
+      final lp = _project(hands.left!.headRelativeMeters, size);
+      final rp = _project(hands.right!.headRelativeMeters, size);
+      if (lp != null && rp != null) {
+        anchor = Offset((lp.dx + rp.dx) * 0.5, (lp.dy + rp.dy) * 0.5);
+        // Glowing aquatic wake arc connecting both swimming hands.
+        final wavePaint = Paint()
+          ..color = accent.withValues(alpha: isPullingOrGliding ? 0.58 : 0.34)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isPullingOrGliding ? 3.2 : 1.8
+          ..strokeCap = StrokeCap.round;
+        final ctrl = Offset(
+          anchor.dx,
+          anchor.dy + (isPullingOrGliding ? 28.0 : 12.0),
+        );
+        final arc = Path()
+          ..moveTo(lp.dx, lp.dy)
+          ..quadraticBezierTo(ctrl.dx, ctrl.dy, rp.dx, rp.dy);
+        canvas.drawPath(arc, wavePaint);
+      }
+    }
+
+    if (isPullingOrGliding) {
+      final baseR = 24.0 + swimState.strokeProgress * 34.0;
+      for (var i = 0; i < 2; i++) {
+        final r = baseR + i * 16.0;
+        final a = ((1.0 - i * 0.45) * 0.36 * swimState.forwardThrottle.clamp(0.25, 1.0));
+        canvas.drawCircle(
+          anchor,
+          r,
+          Paint()
+            ..color = accent.withValues(alpha: a)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0,
+        );
+      }
+    }
+
+    final text = swimState.statusLabelEs;
+    if (text.isEmpty) return;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          shadows: const [Shadow(color: Colors.black87, blurRadius: 4)],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final pillRect = Rect.fromCenter(
+      center: Offset(
+        size.width * 0.5,
+        (anchor.dy - 36.0).clamp(28.0, size.height - 34.0),
+      ),
+      width: tp.width + 20.0,
+      height: tp.height + 10.0,
+    );
+    final rr = RRect.fromRectAndRadius(pillRect, const Radius.circular(14));
+    canvas.drawRRect(rr, Paint()..color = const Color(0xCC061626));
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..color = accent.withValues(alpha: 0.82)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+    tp.paint(
+      canvas,
+      Offset(
+        pillRect.center.dx - tp.width * 0.5,
+        pillRect.center.dy - tp.height * 0.5,
+      ),
+    );
+  }
+
+  void _paintDualCameraMicroBadge(Canvas canvas, Size size, String summary) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: '📷 $summary',
+        style: const TextStyle(
+          color: Color(0xFFE0F2FE),
+          fontSize: 9.2,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.15,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout(maxWidth: size.width * 0.78);
+    final rect = Rect.fromCenter(
+      center: Offset(size.width * 0.5, 22.0),
+      width: tp.width + 16.0,
+      height: tp.height + 8.0,
+    );
+    final rr = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    canvas.drawRRect(rr, Paint()..color = const Color(0xAA071426));
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..color = const Color(0xFF38BDF8).withValues(alpha: 0.60)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+    tp.paint(
+      canvas,
+      Offset(rect.center.dx - tp.width * 0.5, rect.center.dy - tp.height * 0.5),
+    );
   }
 
   List<Offset> _resolveLandmarks21(
@@ -1673,6 +1831,9 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     }
 
     final depthCm = (hand.palmDepthMeters * 100).round();
+    final postureTag = hand.posture != VrHandPosture.unknown
+        ? '${hand.posture.emoji} '
+        : '';
     final label = grabbedObjectLabel != null && hand.isIndexPinching
         ? '🤏 $grabbedObjectLabel · ${depthCm}cm'
         : (airPaintActive
@@ -1681,7 +1842,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
                     : '🖌️ ${depthCm}cm')
               : (hoveringWidget
                     ? '👆 Pinch · ${depthCm}cm'
-                    : '${depthCm}cm'));
+                    : '$postureTag${depthCm}cm'));
     final tp = TextPainter(
       text: TextSpan(
         text: label,
@@ -1715,6 +1876,8 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       oldDelegate.airPaintActive != airPaintActive ||
       oldDelegate.grabbedObjectLabel != grabbedObjectLabel ||
       oldDelegate.handHoldState != handHoldState ||
+      oldDelegate.swimState != swimState ||
+      oldDelegate.dualCameraSummary != dualCameraSummary ||
       oldDelegate.leftHoveringWidget != leftHoveringWidget ||
       oldDelegate.rightHoveringWidget != rightHoveringWidget ||
       oldDelegate.widgetTapFlash != widgetTapFlash;

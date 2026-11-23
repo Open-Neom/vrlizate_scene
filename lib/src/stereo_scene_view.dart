@@ -17,12 +17,15 @@ import 'package:vrlizate/vrlizate.dart'
         InertialTapDetector,
         VrAimHistory,
         VrAimRaySample,
+        VrGamepadStick,
+        VrHandSwimLocomotionDetector,
         VrHysteresisPinchDetector,
         VrPinchEvent,
         VrPinchFinger,
         VrPinchGestureKind,
         VrPinchTapAndTypeDetector,
         VrSensorCapabilities,
+        VrSwimLocomotionUpdate,
         VrInputArbiter,
         VrInputEvent,
         VrInputSource,
@@ -409,6 +412,10 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       VrPinchTapAndTypeDetector(closeStrength: 0.72, openStrength: 0.45);
   final VrHandPinchGrabController _pinchGrabController =
       VrHandPinchGrabController();
+  final VrHandSwimLocomotionDetector _swimDetector =
+      VrHandSwimLocomotionDetector();
+  bool _swimWasEmitting = false;
+  int _lastSwimStrokeCount = 0;
   final Map<String, dynamic> _beaconHandPointerPayload = <String, dynamic>{};
   bool _ownedHeadTrackerStarted = false;
   bool _appResumed =
@@ -937,6 +944,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     if (vrActiveHandHoldHud.value.active) {
       vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
     }
+    if (vrActiveSwimState.value.isActive) {
+      vrActiveSwimState.value = VrSwimLocomotionUpdate.idle;
+    }
     vrHandheldConsoleMode.removeListener(_onDisplayModeChanged);
     VrGraphicsComfortSettings.instance.removeListener(
       _onGraphicsSettingsChanged,
@@ -1298,6 +1308,60 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
     } else if (vrActiveHandHoldHud.value.active) {
       vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
+    }
+
+    // 1b. Two-hand depth breaststroke ("Nado Espacial 3D") locomotion:
+    //     Bring both hands together -> push forward into depth -> spread wide
+    //     & pull back to glide forward smoothly across any VR world!
+    final leftHand = trackedHands?.left;
+    final rightHand = trackedHands?.right;
+    final swimUpdate = _swimDetector.update(
+      leftHeadRel: leftHand?.isTracked == true
+          ? leftHand!.headRelativeMeters
+          : null,
+      rightHeadRel: rightHand?.isTracked == true
+          ? rightHand!.headRelativeMeters
+          : null,
+      timeSeconds: timeSeconds,
+      leftPinch: leftHand?.isTracked == true ? leftHand!.maxPinchStrength : 0.0,
+      rightPinch: rightHand?.isTracked == true
+          ? rightHand!.maxPinchStrength
+          : 0.0,
+      suppressed: airPainting || _pinchGrabController.isGrabbing,
+    );
+    if (vrActiveSwimState.value != swimUpdate) {
+      vrActiveSwimState.value = swimUpdate;
+    }
+    if (swimUpdate.strokeCount > _lastSwimStrokeCount) {
+      _lastSwimStrokeCount = swimUpdate.strokeCount;
+      if (view.enableHaptics) HapticFeedback.mediumImpact();
+    }
+    if (swimUpdate.isMoving || _swimWasEmitting) {
+      _swimWasEmitting = swimUpdate.isMoving;
+      final swimPayload = <String, dynamic>{
+        'stick': VrGamepadStick.left,
+        'x': swimUpdate.isMoving ? swimUpdate.steerX : 0.0,
+        'y': swimUpdate.isMoving ? swimUpdate.forwardThrottle : 0.0,
+        'swimLocomotion': true,
+        'swimPhase': swimUpdate.phase.name,
+      };
+      if (_activeArbiter != null) {
+        _activeArbiter!.emit(
+          type: VrInputType.navigate,
+          source: VrInputSource.cameraHand,
+          data: swimPayload,
+          active: swimUpdate.isMoving,
+        );
+      } else {
+        _input.state.handleEvent(
+          VrInputEvent(
+            type: VrInputType.navigate,
+            source: VrInputSource.cameraHand,
+            data: swimPayload,
+            active: swimUpdate.isMoving,
+          ),
+        );
+      }
     }
 
     // 2. Drive the 3D pointing ray from a raised active hand (never overriding
