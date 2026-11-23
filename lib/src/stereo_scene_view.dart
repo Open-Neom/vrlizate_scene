@@ -1328,6 +1328,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         tracked: s.isTracked,
         confidence: s.confidence,
         landmarks21Normalized: s.landmarks21Normalized,
+        worldLandmarks21: s.worldLandmarks21,
         headRelativeMeters: s.headRelativeMeters,
         palmDepthMeters: s.palmDepthMeters,
         coarsePosture: s.posture,

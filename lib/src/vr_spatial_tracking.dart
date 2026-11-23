@@ -120,6 +120,7 @@ class VrTrackedHandSample {
     Map<VrPinchFinger, double> fingerPinchStrengths =
         const <VrPinchFinger, double>{},
     List<vm.Vector3>? landmarks21Normalized,
+    List<vm.Vector3>? worldLandmarks21,
     List<VrCompactMudraSample> multiViewMudraObservations =
         const <VrCompactMudraSample>[],
   }) : _headRelativeMeters = headRelativeMeters.clone(),
@@ -140,6 +141,12 @@ class VrTrackedHandSample {
            landmarks21Normalized != null && landmarks21Normalized.length == 21
            ? List<vm.Vector3>.unmodifiable(
                landmarks21Normalized.map((p) => p.clone()),
+             )
+           : null,
+       worldLandmarks21 =
+           worldLandmarks21 != null && worldLandmarks21.length == 21
+           ? List<vm.Vector3>.unmodifiable(
+               worldLandmarks21.map((p) => p.clone()),
              )
            : null,
        multiViewMudraObservations = List<VrCompactMudraSample>.unmodifiable(
@@ -175,6 +182,10 @@ class VrTrackedHandSample {
 
   /// Optional 21 normalized MediaPipe hand landmarks (`x, y` in `0..1`, `z` rel).
   final List<vm.Vector3>? landmarks21Normalized;
+
+  /// Optional 21 isotropic 3D metric MediaPipe world landmarks (meters,
+  /// wrist-centered, free of 16:9 image aspect distortion for crisp 1D curls).
+  final List<vm.Vector3>? worldLandmarks21;
 
   /// Optional compact edge-computed eMudra observations contributed by remote
   /// camera nodes (`C3` Joystick upward palmar camera and/or `C_PC` Desktop Faro)
