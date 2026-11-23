@@ -315,3 +315,111 @@ abstract final class VrSpatialSurfaceSnapEngine {
     );
   }
 }
+
+/// Projected 2D silhouette of a single tracked real hand together with its
+/// real-world metric palm depth, used for AR hand occlusion tests against
+/// virtual 3D strokes, holograms, and spatial widgets.
+final class VrProjectedHandOccluder {
+  const VrProjectedHandOccluder({
+    required this.joints21,
+    required this.palmDepthMeters,
+  });
+
+  final List<vm.Vector2> joints21;
+  final double palmDepthMeters;
+}
+
+/// Real-time Mixed Reality / AR hand occlusion mask.
+///
+/// Combines ARCore-verified metric palm depth with anatomical 21-joint palm
+/// & finger capsules so virtual 3D Air Paint ribbons and spatial graphics pass
+/// cleanly *behind* the user's real physical hands whenever the hand is closer
+/// to the camera than the virtual point.
+abstract final class VrArHandOcclusionMask {
+  static const List<(int, int)> _capsuleBones = <(int, int)>[
+    (0, 1),
+    (1, 2),
+    (2, 3),
+    (3, 4),
+    (5, 6),
+    (6, 7),
+    (7, 8),
+    (9, 10),
+    (10, 11),
+    (11, 12),
+    (13, 14),
+    (14, 15),
+    (15, 16),
+    (17, 18),
+    (18, 19),
+    (19, 20),
+  ];
+
+  /// Returns `true` when [px], [py] (canvas pixel coordinates) falls inside
+  /// any tracked hand's palm or finger capsule AND that real hand lies closer
+  /// than [virtualDistanceMeters] by at least [marginMeters].
+  static bool isPointOccludedByHands({
+    required double px,
+    required double py,
+    required double virtualDistanceMeters,
+    required List<VrProjectedHandOccluder> hands,
+    double marginMeters = 0.03,
+  }) {
+    if (hands.isEmpty || !virtualDistanceMeters.isFinite) return false;
+    for (final hand in hands) {
+      if (hand.joints21.length != 21) continue;
+      if (!hand.palmDepthMeters.isFinite || hand.palmDepthMeters <= 0.12) {
+        continue;
+      }
+      if (hand.palmDepthMeters + marginMeters >= virtualDistanceMeters) {
+        continue;
+      }
+
+      final pts = hand.joints21;
+      final palmSpan = (pts[9] - pts[0]).length;
+      if (!palmSpan.isFinite || palmSpan < 6.0) continue;
+
+      // 1. Palm disk covering wrist(0) -> middleMCP(9) center.
+      final palmCx = (pts[0].x + pts[5].x + pts[9].x + pts[13].x + pts[17].x) * 0.2;
+      final palmCy = (pts[0].y + pts[5].y + pts[9].y + pts[13].y + pts[17].y) * 0.2;
+      final palmR = palmSpan * 0.56;
+      final dxP = px - palmCx;
+      final dyP = py - palmCy;
+      if (dxP * dxP + dyP * dyP <= palmR * palmR) {
+        return true;
+      }
+
+      // 2. Finger phalanx capsules scaled by anatomical palm span.
+      final fingerR = (palmSpan * 0.145).clamp(4.0, 26.0);
+      final fingerR2 = fingerR * fingerR;
+      for (final (aIdx, bIdx) in _capsuleBones) {
+        if (_distSqToSegment(px, py, pts[aIdx], pts[bIdx]) <= fingerR2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static double _distSqToSegment(
+    double px,
+    double py,
+    vm.Vector2 a,
+    vm.Vector2 b,
+  ) {
+    final abx = b.x - a.x;
+    final aby = b.y - a.y;
+    final len2 = abx * abx + aby * aby;
+    if (len2 <= 1e-6) {
+      final dx = px - a.x;
+      final dy = py - a.y;
+      return dx * dx + dy * dy;
+    }
+    final t = (((px - a.x) * abx + (py - a.y) * aby) / len2).clamp(0.0, 1.0);
+    final cx = a.x + abx * t;
+    final cy = a.y + aby * t;
+    final dx = px - cx;
+    final dy = py - cy;
+    return dx * dx + dy * dy;
+  }
+}

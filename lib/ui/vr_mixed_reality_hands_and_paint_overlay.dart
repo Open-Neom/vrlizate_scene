@@ -470,8 +470,26 @@ class _VrMixedRealityHandsAndPaintOverlayState
         widget.showFloatingMrBar;
     if (!showAny) return const SizedBox.shrink();
 
-    final effectiveHandStyle =
+    final baseHandStyle =
         widget.handStyle ?? VrHandVisualStyle.defaultHuman;
+    // In live AR camera passthrough (passthroughMix >= 0.35), transition the
+    // virtual hand overlay into a translucent AR rim/contour silhouette so the
+    // user's real physical hands remain natural while keeping pinch/mudra cues.
+    final arBlend = ((widget.passthroughMix - 0.35) / 0.45).clamp(0.0, 1.0);
+    final effectiveHandStyle = arBlend > 0.01
+        ? VrHandVisualStyle(
+            baseFill: baseHandStyle.baseFill,
+            shadowFill: baseHandStyle.shadowFill,
+            highlightFill: baseHandStyle.highlightFill,
+            cuffColor: baseHandStyle.cuffColor,
+            accentColor: baseHandStyle.accentColor,
+            nailTipColor: baseHandStyle.nailTipColor,
+            roboticJoints: baseHandStyle.roboticJoints,
+            translucentEnergy: true,
+            opacity:
+                baseHandStyle.opacity * (1.0 - arBlend) + 0.22 * arBlend,
+          )
+        : baseHandStyle;
     final recentTapActive =
         _lastWidgetPinchTapAt != null &&
         DateTime.now().difference(_lastWidgetPinchTapAt!) <
@@ -786,25 +804,72 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       );
     }
 
-    // 2. Stereoscopic Air Paint 3D ribbons (supports 1-pt tap dots, smooth
-    //    curves, and ARCore real-room Depth API occlusion behind furniture).
+    // 2. Pre-project active tracked hands into 2D AR occlusion silhouettes so
+    //    virtual 3D Air Paint ribbons occlude cleanly behind real physical hands
+    //    (using ARCore-fused palmDepthMeters) as well as behind room furniture.
+    final hands = trackedHands;
+    final handOccluders = <VrProjectedHandOccluder>[];
+    if (hands != null && hands.hasTrackedHand) {
+      void addOccluder(VrTrackedHandSample? sample, {required bool isRight}) {
+        if (sample == null || !sample.isTracked) return;
+        final palm = _project(sample.headRelativeMeters, size);
+        if (palm == null) return;
+        final depth = sample.palmDepthMeters.clamp(0.20, 1.80);
+        final palmRadius = (24.0 / depth).clamp(16.0, 44.0);
+        final pts21 = _resolveLandmarks21(
+          sample,
+          palm,
+          palmRadius,
+          isRight: isRight,
+        );
+        handOccluders.add(
+          VrProjectedHandOccluder(
+            joints21: pts21
+                .map((o) => vm.Vector2(o.dx, o.dy))
+                .toList(growable: false),
+            palmDepthMeters: depth,
+          ),
+        );
+      }
+
+      addOccluder(hands.left, isRight: false);
+      addOccluder(hands.right, isRight: true);
+    }
+
+    // 2b. Stereoscopic Air Paint 3D ribbons (supports 1-pt tap dots, smooth
+    //     curves, ARCore room Depth occlusion & real AR hand occlusion).
     final grid = depthGrid;
+    bool isVirtualOccluded(Offset screenPt, double virtualDistMeters) {
+      if (grid != null &&
+          size.width > 1 &&
+          size.height > 1 &&
+          grid.isVirtualPointOccluded(
+            u: screenPt.dx / size.width,
+            v: screenPt.dy / size.height,
+            virtualDistanceMeters: virtualDistMeters,
+          )) {
+        return true;
+      }
+      if (handOccluders.isNotEmpty &&
+          VrArHandOcclusionMask.isPointOccludedByHands(
+            px: screenPt.dx,
+            py: screenPt.dy,
+            virtualDistanceMeters: virtualDistMeters,
+            hands: handOccluders,
+          )) {
+        return true;
+      }
+      return false;
+    }
+
     for (final stroke in strokes) {
       if (stroke.points.isEmpty) continue;
       if (stroke.points.length == 1) {
         final pt = stroke.points.first;
         final p = _project(pt, size);
         if (p == null) continue;
-        final occluded =
-            grid != null &&
-            size.width > 1 &&
-            size.height > 1 &&
-            grid.isVirtualPointOccluded(
-              u: p.dx / size.width,
-              v: p.dy / size.height,
-              virtualDistanceMeters: -pt.z,
-            );
-        final alphaScale = occluded ? 0.16 : 1.0;
+        final occluded = isVirtualOccluded(p, -pt.z);
+        final alphaScale = occluded ? 0.14 : 1.0;
         canvas.drawCircle(
           p,
           7.5,
@@ -825,14 +890,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         final p2 = _project(pt, size);
         if (p2 != null) {
           projected.add(p2);
-          if (grid != null &&
-              size.width > 1 &&
-              size.height > 1 &&
-              grid.isVirtualPointOccluded(
-                u: p2.dx / size.width,
-                v: p2.dy / size.height,
-                virtualDistanceMeters: -pt.z,
-              )) {
+          if (isVirtualOccluded(p2, -pt.z)) {
             occludedCount++;
           }
         }
@@ -878,7 +936,6 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     }
 
     // 3. Stereoscopic Left & Right volumetric avatar-personalized 3D hands.
-    final hands = trackedHands;
     if (hands != null && hands.hasTrackedHand) {
       if (hands.left != null && hands.left!.isTracked) {
         _paintVolumetricHand(
