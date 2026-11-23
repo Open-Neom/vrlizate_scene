@@ -35,6 +35,7 @@ export 'src/animation/vr_exploded_scene_rig.dart';
 export 'src/animation/vr_limb_kinematics.dart';
 export 'src/assets/vr_glb_template_cache.dart';
 export 'src/quality_preset.dart';
+export 'ui/vr_hand_widget_pinch_dispatcher.dart';
 export 'ui/vr_mixed_reality_hands_and_paint_overlay.dart';
 export 'ui/vr_spatial_passthrough_overlay.dart';
 export 'ui/vr_spatial_wireframe_painter.dart';

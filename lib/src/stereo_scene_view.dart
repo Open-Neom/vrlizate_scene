@@ -58,6 +58,7 @@ import 'vr_predictive_motion_culler.dart';
 import 'vr_scene_pointer_interaction.dart';
 import 'vr_viewer_profile.dart';
 import 'vr_zenith_recenter.dart';
+import '../ui/vr_hand_widget_pinch_dispatcher.dart';
 import '../utils/constants/vr_scene_constants.dart';
 import 'openxr/vr_openxr_swapchain_bridge.dart';
 
@@ -1702,12 +1703,16 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
                   }
                 }
               : null,
-          child: VrSgsrUpscalePostProcess(
-            config: sgsrConfig,
-            effectiveRenderScale: preset.pixelRatioScale * activeSgsrScale,
-            stereoSplit: !isHandheldMono,
-            onShaderReadyChanged: _onSgsrShaderReadyChanged,
-            child: scene,
+          child: MetaData(
+            metaData: vrSceneBackgroundSurfaceMarker,
+            behavior: HitTestBehavior.translucent,
+            child: VrSgsrUpscalePostProcess(
+              config: sgsrConfig,
+              effectiveRenderScale: preset.pixelRatioScale * activeSgsrScale,
+              stereoSplit: !isHandheldMono,
+              onShaderReadyChanged: _onSgsrShaderReadyChanged,
+              child: scene,
+            ),
           ),
         ),
         controllerFeedback: view.showControllerFeedback && !isHandheldMono

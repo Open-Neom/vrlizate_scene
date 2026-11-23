@@ -70,6 +70,8 @@ class VrPeerAvatarStage {
     this.enableHeadLookAt = true,
     this.lookAtDistance = 7.2,
     this.lookAtSmoothingRate = 6.5,
+    this.minPeerSeparationMeters = 0.96,
+    this.minViewerSeparationMeters = 0.85,
     this.meshDetail = VrAvatarDetail.near,
   }) : assert(maxPeers >= 1 && maxPeers <= 128);
 
@@ -95,6 +97,15 @@ class VrPeerAvatarStage {
   final bool enableHeadLookAt;
   final double lookAtDistance;
   final double lookAtSmoothingRate;
+
+  /// Minimum horizontal center-to-center distance (meters) preserved between
+  /// any two peers (NPCs and/or remote user avatars) so bodies never overlap
+  /// or visually merge together.
+  final double minPeerSeparationMeters;
+
+  /// Minimum horizontal clearance (meters) kept between any peer avatar and
+  /// the local viewer's eye position so avatars do not clip into the user.
+  final double minViewerSeparationMeters;
   final VrAvatarDetail meshDetail;
 
   final fs.Node root = fs.Node(name: 'vr_peer_avatar_stage')
@@ -392,7 +403,17 @@ class VrPeerAvatarStage {
           (p.renderY - prevY).abs() > 4e-4 ||
           dzMoved.abs() > 4e-4 ||
           _angleDiff(p.renderYaw, prevYaw).abs() > 8e-4;
+    }
 
+    // 1a. Enforce hard personal-space anti-overlap separation across ALL peers
+    // (NPC <-> NPC, NPC <-> remote users, remote user <-> remote user, and
+    // peer <-> local viewer) BEFORE visibility classification & GPU upload so
+    // two avatars can never visually overlap or blend together.
+    _resolvePeerSeparation(eyePosition);
+
+    // 1b. Classify visibility and distance using separated render positions.
+    for (var i = 0; i < _peerList.length; i++) {
+      final p = _peerList[i];
       var visible = true;
       var distSq = 0.0;
       if (eyePosition != null) {
@@ -550,6 +571,91 @@ class VrPeerAvatarStage {
     _peerList.clear();
     _articulationCandidates.clear();
     root.detach();
+  }
+
+  /// Enforces horizontal personal-space separation across all peers (both NPCs
+  /// and remote multiplayer user avatars) and keeps peers clear of the local
+  /// viewer so bodies never overlap or visually merge.
+  void _resolvePeerSeparation(vm.Vector3? eyePosition) {
+    final count = _peerList.length;
+    if (count == 0) return;
+
+    final minPeer = minPeerSeparationMeters;
+    final minPeerSq = minPeer * minPeer;
+    if (minPeer > 0.0 && count >= 2) {
+      const maxPasses = 8;
+      for (var pass = 0; pass < maxPasses; pass++) {
+        var anyOverlap = false;
+        for (var i = 0; i < count - 1; i++) {
+          final a = _peerList[i];
+          for (var j = i + 1; j < count; j++) {
+            final b = _peerList[j];
+            // Skip avatars on different vertical floors/balconies.
+            if ((a.renderY - b.renderY).abs() >= 1.65) continue;
+            final dx = b.renderX - a.renderX;
+            final dz = b.renderZ - a.renderZ;
+            final distSq = dx * dx + dz * dz;
+            if (distSq >= minPeerSq) continue;
+
+            anyOverlap = true;
+            double nx;
+            double nz;
+            double dist;
+            if (distSq < 1e-8) {
+              // Deterministic golden-angle tie-breaker when two avatars share
+              // exact coordinates so they part smoothly without jitter.
+              final angle =
+                  (i * 2.399963229728653 + j * 1.1731) % (math.pi * 2);
+              nx = math.cos(angle);
+              nz = math.sin(angle);
+              dist = 0.0;
+            } else {
+              dist = math.sqrt(distSq);
+              nx = dx / dist;
+              nz = dz / dist;
+            }
+            final push = (minPeer - dist) * 0.5 + 0.002;
+            a.renderX -= nx * push;
+            a.renderZ -= nz * push;
+            b.renderX += nx * push;
+            b.renderZ += nz * push;
+            a.movedRootThisFrame = true;
+            b.movedRootThisFrame = true;
+          }
+        }
+        if (!anyOverlap) break;
+      }
+    }
+
+    final minViewer = minViewerSeparationMeters;
+    if (eyePosition != null && minViewer > 0.0) {
+      final minViewerSq = minViewer * minViewer;
+      final viewerFloorY = eyePosition.y - 1.55;
+      for (var i = 0; i < count; i++) {
+        final p = _peerList[i];
+        if ((p.renderY - viewerFloorY).abs() >= 1.8) continue;
+        final dx = p.renderX - eyePosition.x;
+        final dz = p.renderZ - eyePosition.z;
+        final distSq = dx * dx + dz * dz;
+        if (distSq >= minViewerSq) continue;
+
+        double nx;
+        double nz;
+        if (distSq < 1e-8) {
+          final angle = (i * 2.399963229728653) % (math.pi * 2);
+          nx = math.cos(angle);
+          nz = math.sin(angle);
+        } else {
+          final dist = math.sqrt(distSq);
+          nx = dx / dist;
+          nz = dz / dist;
+        }
+        final targetDist = minViewer + 0.002;
+        p.renderX = eyePosition.x + nx * targetDist;
+        p.renderZ = eyePosition.z + nz * targetDist;
+        p.movedRootThisFrame = true;
+      }
+    }
   }
 
   VrAvatarPose _resolveDesiredPose(_PeerRecord peer) {
