@@ -148,6 +148,8 @@ export 'package:vrlizate/vrlizate.dart'
         VrSwimLocomotionUpdate,
         VrHandSwimLocomotionDetector;
 
+export 'package:vrlizate_mudras/vrlizate_mudras.dart';
+
 // 3D widgets live in their own module; re-exported here so existing
 // vrlizate_scene consumers (demos) keep working with a single import.
 export 'package:vrlizate_widgets/vrlizate_widgets.dart'

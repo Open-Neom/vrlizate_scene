@@ -11,6 +11,8 @@ import 'package:vrlizate/vrlizate.dart'
         VrSwimPhase;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart'
     show VrAvatarAppearance, VrAvatarSpecies;
+import 'package:vrlizate_mudras/vrlizate_mudras.dart'
+    show VrMudraFrameState, VrMudraWalkMode;
 
 import '../domain/services/vr_room_boundary_guardian.dart';
 import '../domain/services/vr_spatial_surface_snap.dart';
@@ -213,6 +215,7 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
     this.grabbedObjectLabel,
     this.handHoldState,
     this.swimState,
+    this.mudraState,
     this.boundaryState,
     this.depthGrid,
     this.ipdMeters = VrSceneConstants.defaultIpdMeters,
@@ -252,6 +255,7 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
   final String? grabbedObjectLabel;
   final VrHandHoldVisualState? handHoldState;
   final VrSwimLocomotionUpdate? swimState;
+  final VrMudraFrameState? mudraState;
   final VrRoomBoundaryState? boundaryState;
   final VrRoomDepthGrid? depthGrid;
   final double ipdMeters;
@@ -499,6 +503,7 @@ class _VrMixedRealityHandsAndPaintOverlayState
                     vrActiveGrabbedObjectLabel.value,
                 handHoldState: widget.handHoldState ?? vrActiveHandHoldHud.value,
                 swimState: widget.swimState ?? vrActiveSwimState.value,
+                mudraState: widget.mudraState ?? vrActiveMudraState.value,
                 dualCameraSummary: widget.dualCameraSummary,
                 leftHoveringWidget: _leftHoveringWidget,
                 rightHoveringWidget: _rightHoveringWidget,
@@ -699,6 +704,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     required this.grabbedObjectLabel,
     required this.handHoldState,
     required this.swimState,
+    required this.mudraState,
     required this.dualCameraSummary,
     required this.leftHoveringWidget,
     required this.rightHoveringWidget,
@@ -717,6 +723,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
   final String? grabbedObjectLabel;
   final VrHandHoldVisualState handHoldState;
   final VrSwimLocomotionUpdate swimState;
+  final VrMudraFrameState mudraState;
   final String? dualCameraSummary;
   final bool leftHoveringWidget;
   final bool rightHoveringWidget;
@@ -898,6 +905,12 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       _paintSwimFeedback(canvas, size, hands);
     }
 
+    // 4b. Combinatorial eMudra HUD: Dhyana stacked-hand gate ring, discrete
+    //     eMudra hold ring, Padacara Finger-Walk speed/compass bar & status pill.
+    if (hands != null && hands.hasTrackedHand) {
+      _paintMudraFeedback(canvas, size, hands);
+    }
+
     // 5. Subtle dual-camera fusion pill whenever Joystick 2D is actively
     //    contributing hand/gesture calculations alongside the Visor.
     final summary = dualCameraSummary;
@@ -1000,6 +1013,285 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         pillRect.center.dx - tp.width * 0.5,
         pillRect.center.dy - tp.height * 0.5,
       ),
+    );
+  }
+
+  void _paintMudraFeedback(
+    Canvas canvas,
+    Size size,
+    VrTrackedHandsSnapshot hands,
+  ) {
+    final gate = mudraState.gate;
+    final walk = mudraState.walk;
+
+    // A. Dhyana Stacked-Hands activation / deactivation golden charging ring.
+    if (gate.holdProgress > 0.03) {
+      Offset center = Offset(size.width * 0.5, size.height * 0.50);
+      if (hands.left?.isTracked == true && hands.right?.isTracked == true) {
+        final lp = _project(hands.left!.headRelativeMeters, size);
+        final rp = _project(hands.right!.headRelativeMeters, size);
+        if (lp != null && rp != null) {
+          center = Offset((lp.dx + rp.dx) * 0.5, (lp.dy + rp.dy) * 0.5);
+        }
+      }
+      _paintRadialHudRing(
+        canvas,
+        center: center,
+        radius: 34.0,
+        progress: gate.holdProgress,
+        color: const Color(0xFFFBBF24),
+        label: gate.armed
+            ? '🙌 Pausando eMudras…'
+            : '🙌 Activando eMudras…',
+      );
+    }
+
+    // B. Discrete eMudra hold charging ring (Confirm, Passthrough, Recenter, Jump, Menu, Back).
+    final charging = mudraState.chargingRule;
+    if (charging != null && mudraState.chargingProgress > 0.05) {
+      final anchorHand = hands.right?.isTracked == true
+          ? hands.right!
+          : (hands.left?.isTracked == true ? hands.left! : null);
+      final center = anchorHand != null
+          ? (_project(anchorHand.headRelativeMeters, size) ??
+                Offset(size.width * 0.5, size.height * 0.48))
+          : Offset(size.width * 0.5, size.height * 0.48);
+      _paintRadialHudRing(
+        canvas,
+        center: center,
+        radius: 30.0,
+        progress: mudraState.chargingProgress,
+        color: const Color(0xFF34D399),
+        label: '${charging.emoji} ${charging.shortLabelEs}',
+      );
+    }
+
+    // C. Padacara Finger-Walk / Prana Compass Cruise speed & direction pill.
+    if (mudraState.isArmed && (walk.isMoving || walk.stanceReady)) {
+      final pct = (walk.intensity * 100).round();
+      final text = walk.isMoving
+          ? (walk.mode == VrMudraWalkMode.fistCompassCruise
+                ? '✊🧭 Crucero Brújula · $pct%'
+                : '✌️🚶 Caminata de Dedos · $pct%${walk.hasCompassSteering ? ' · 🧭' : ''}')
+          : '✌️ Mueve índice y medio para caminar';
+      final accent = walk.isMoving
+          ? const Color(0xFF34D399)
+          : const Color(0xFF38BDF8);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.96),
+            fontSize: 10.2,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: size.width * 0.86);
+
+      final pillWidth = math.max(tp.width + 26.0, walk.isMoving ? 156.0 : 120.0);
+      final pillHeight = walk.isMoving ? tp.height + 16.0 : tp.height + 10.0;
+      final pillRect = Rect.fromCenter(
+        center: Offset(size.width * 0.5, size.height * 0.78),
+        width: pillWidth,
+        height: pillHeight,
+      );
+      final rr = RRect.fromRectAndRadius(pillRect, const Radius.circular(14));
+      canvas.drawRRect(rr, Paint()..color = const Color(0xD4061524));
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..color = accent.withValues(alpha: 0.82)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+      tp.paint(
+        canvas,
+        Offset(
+          pillRect.center.dx - tp.width * 0.5,
+          pillRect.top + 4.5,
+        ),
+      );
+
+      if (walk.isMoving) {
+        final barWidth = pillWidth - 22.0;
+        final barRect = Rect.fromLTWH(
+          pillRect.left + 11.0,
+          pillRect.bottom - 7.5,
+          barWidth,
+          3.8,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(barRect, const Radius.circular(2)),
+          Paint()..color = Colors.white12,
+        );
+        final fillW = barWidth * (walk.intensity / 1.15).clamp(0.0, 1.0);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(barRect.left, barRect.top, fillW, barRect.height),
+            const Radius.circular(2),
+          ),
+          Paint()..color = accent,
+        );
+
+        // Directional compass vector arrow above the pill when compass active.
+        if (walk.hasCompassSteering) {
+          final compassCenter = Offset(pillRect.center.dx, pillRect.top - 16.0);
+          final dirX = math.sin(walk.compassAngleRadians);
+          final dirY = -math.cos(walk.compassAngleRadians);
+          final tip = compassCenter + Offset(dirX * 12.0, dirY * 12.0);
+          canvas.drawCircle(
+            compassCenter,
+            11.0,
+            Paint()..color = const Color(0xBB061524),
+          );
+          canvas.drawCircle(
+            compassCenter,
+            11.0,
+            Paint()
+              ..color = accent.withValues(alpha: 0.75)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.2,
+          );
+          canvas.drawLine(
+            compassCenter - Offset(dirX * 4.0, dirY * 4.0),
+            tip,
+            Paint()
+              ..color = accent
+              ..strokeWidth = 2.4
+              ..strokeCap = StrokeCap.round,
+          );
+          canvas.drawCircle(tip, 2.5, Paint()..color = Colors.white);
+        }
+      }
+    }
+
+    // D. Compact top status micro-pill: live 5-finger signature when armed, or
+    //    unobtrusive stacked-hands arming hint when both hands are visible.
+    final hasDualSummary =
+        dualCameraSummary != null &&
+        dualCameraSummary!.isNotEmpty &&
+        dualCameraSummary!.contains('Joystick');
+    final topY = hasDualSummary ? 44.0 : 22.0;
+
+    if (mudraState.isArmed) {
+      final lCode = mudraState.left.isTracked ? 'I:${mudraState.left.digitsCode}' : '';
+      final rCode = mudraState.right.isTracked ? 'D:${mudraState.right.digitsCode}' : '';
+      final codes = [lCode, rCode].where((s) => s.isNotEmpty).join(' · ');
+      final pillText = codes.isNotEmpty
+          ? '🪷 eMudras ON · $codes'
+          : '🪷 eMudras ON';
+      _paintMicroPill(
+        canvas,
+        center: Offset(size.width * 0.5, topY),
+        maxWidth: size.width * 0.86,
+        text: pillText,
+        borderColor: const Color(0xFF34D399),
+        textColor: const Color(0xFFD1FAE5),
+      );
+    } else if (!swimState.isActive &&
+        gate.holdProgress <= 0.03 &&
+        hands.left?.isTracked == true &&
+        hands.right?.isTracked == true) {
+      _paintMicroPill(
+        canvas,
+        center: Offset(size.width * 0.5, topY),
+        maxWidth: size.width * 0.86,
+        text: '🪷 Junta una mano sobre otra para activar eMudras',
+        borderColor: const Color(0xFF38BDF8),
+        textColor: const Color(0xFFE0F2FE),
+      );
+    }
+  }
+
+  void _paintRadialHudRing(
+    Canvas canvas, {
+    required Offset center,
+    required double radius,
+    required double progress,
+    required Color color,
+    required String label,
+  }) {
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()..color = const Color(0xAA061524),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = Colors.white12
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.0,
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi * 0.5,
+      math.pi * 2.0 * progress.clamp(0.0, 1.0),
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.6
+        ..strokeCap = StrokeCap.round,
+    );
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 9.8,
+          fontWeight: FontWeight.w800,
+          shadows: <Shadow>[Shadow(color: Colors.black87, blurRadius: 4)],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(
+      canvas,
+      Offset(center.dx - tp.width * 0.5, center.dy + radius + 6.0),
+    );
+  }
+
+  void _paintMicroPill(
+    Canvas canvas, {
+    required Offset center,
+    required double maxWidth,
+    required String text,
+    required Color borderColor,
+    required Color textColor,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 9.0,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.15,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout(maxWidth: maxWidth);
+    final rect = Rect.fromCenter(
+      center: center,
+      width: tp.width + 16.0,
+      height: tp.height + 7.5,
+    );
+    final rr = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    canvas.drawRRect(rr, Paint()..color = const Color(0xB8071426));
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..color = borderColor.withValues(alpha: 0.68)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+    tp.paint(
+      canvas,
+      Offset(rect.center.dx - tp.width * 0.5, rect.center.dy - tp.height * 0.5),
     );
   }
 
@@ -1877,6 +2169,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       oldDelegate.grabbedObjectLabel != grabbedObjectLabel ||
       oldDelegate.handHoldState != handHoldState ||
       oldDelegate.swimState != swimState ||
+      oldDelegate.mudraState != mudraState ||
       oldDelegate.dualCameraSummary != dualCameraSummary ||
       oldDelegate.leftHoveringWidget != leftHoveringWidget ||
       oldDelegate.rightHoveringWidget != rightHoveringWidget ||

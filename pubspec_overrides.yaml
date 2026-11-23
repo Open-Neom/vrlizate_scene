@@ -11,3 +11,5 @@ dependency_overrides:
     path: ../vrlizate_world
   vrlizate_physics:
     path: ../vrlizate_physics
+  vrlizate_mudras:
+    path: ../vrlizate_mudras

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:vrlizate/vrlizate.dart'
     show ControllerHand, VrSwimLocomotionUpdate;
+import 'package:vrlizate_mudras/vrlizate_mudras.dart'
+    show VrMudraCommandEngine, VrMudraFrameState;
 
 /// Live visual charging state painted directly over the user's tracked hand
 /// during a stationary **Pinch on Hold** (holographic Mini-Menu charging until
@@ -68,3 +70,16 @@ VoidCallback? vrOnHandBackHoldCommit;
 /// `VrMixedRealityHandsAndPaintOverlay`.
 final ValueNotifier<VrSwimLocomotionUpdate> vrActiveSwimState =
     ValueNotifier<VrSwimLocomotionUpdate>(VrSwimLocomotionUpdate.idle);
+
+/// Shared live **vrlizate_mudras** orchestrator fed every frame by
+/// `StereoSceneView` and inspectable/recordable from `VrMudraCatalogPanel`.
+final VrMudraCommandEngine vrSharedMudraEngine = VrMudraCommandEngine();
+
+/// Reactive latest [VrMudraFrameState] exposed directly from
+/// [vrSharedMudraEngine] for HUD overlays and settings panels.
+ValueNotifier<VrMudraFrameState> get vrActiveMudraState =>
+    vrSharedMudraEngine.stateNotifier;
+
+/// Global hook registered by the host app so holding the **Abhaya Open Palm**
+/// eMudra toggles/cycles real-world camera Passthrough from any scene.
+VoidCallback? vrOnMudraPassthroughToggle;

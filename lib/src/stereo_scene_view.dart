@@ -30,6 +30,8 @@ import 'package:vrlizate/vrlizate.dart'
         VrInputEvent,
         VrInputSource,
         VrInputType;
+import 'package:vrlizate_mudras/vrlizate_mudras.dart'
+    show VrMudraHandInput, VrMudraSemanticAction;
 import 'package:vrlizate_widgets/vrlizate_widgets.dart'
     show VrButton3D, VrTextLabel;
 
@@ -416,6 +418,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       VrHandSwimLocomotionDetector();
   bool _swimWasEmitting = false;
   int _lastSwimStrokeCount = 0;
+  bool _mudraWalkWasEmitting = false;
+  int _lastMudraStepCount = 0;
   final Map<String, dynamic> _beaconHandPointerPayload = <String, dynamic>{};
   bool _ownedHeadTrackerStarted = false;
   bool _appResumed =
@@ -1310,11 +1314,109 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
     }
 
-    // 1b. Two-hand depth breaststroke ("Nado Espacial 3D") locomotion:
-    //     Bring both hands together -> push forward into depth -> spread wide
-    //     & pull back to glide forward smoothly across any VR world!
+    // 1b. Combinatorial eMudras (`vrlizate_mudras`):
+    //     - Dhyana Gate: stack one hand over the other (0.6 s) to arm/disarm.
+    //     - Padacara Finger-Walk: alternate Index+Middle fingers to walk with
+    //       intensity-proportional speed + Right Index 360° compass steering.
+    //     - Discrete hold eMudras: Confirm, Passthrough, Recenter, Jump, Menu, Back.
     final leftHand = trackedHands?.left;
     final rightHand = trackedHands?.right;
+    VrMudraHandInput? toMudraInput(VrTrackedHandSample? s) {
+      if (s == null || !s.isTracked) return null;
+      return VrMudraHandInput(
+        tracked: s.isTracked,
+        confidence: s.confidence,
+        landmarks21Normalized: s.landmarks21Normalized,
+        headRelativeMeters: s.headRelativeMeters,
+        palmDepthMeters: s.palmDepthMeters,
+        coarsePosture: s.posture,
+        coarseOpenness: s.openness,
+        coarsePinching: s.isPinching,
+      );
+    }
+
+    final mudraState = vrSharedMudraEngine.update(
+      leftInput: toMudraInput(leftHand),
+      rightInput: toMudraInput(rightHand),
+      timeSeconds: timeSeconds,
+      suppressed: airPainting || _pinchGrabController.isGrabbing,
+    );
+    if (mudraState.gate.justToggled && view.enableHaptics) {
+      HapticFeedback.heavyImpact();
+    }
+    if (mudraState.walk.stepCount > _lastMudraStepCount) {
+      _lastMudraStepCount = mudraState.walk.stepCount;
+      if (view.enableHaptics) HapticFeedback.selectionClick();
+    }
+    if (mudraState.walk.isMoving || _mudraWalkWasEmitting) {
+      _mudraWalkWasEmitting = mudraState.walk.isMoving;
+      final navEvent = mudraState.toNavigationInputEvent();
+      if (_activeArbiter != null) {
+        _activeArbiter!.emit(
+          type: navEvent.type,
+          source: navEvent.source,
+          data: navEvent.data,
+          active: navEvent.active,
+        );
+      } else {
+        _input.state.handleEvent(navEvent);
+      }
+    }
+    final mudraCmd = mudraState.triggeredEvent;
+    if (mudraCmd != null) {
+      if (view.enableHaptics) HapticFeedback.heavyImpact();
+      switch (mudraCmd.action) {
+        case VrMudraSemanticAction.toggleMenu:
+          vrOnHandMenuHoldCommit?.call();
+        case VrMudraSemanticAction.backExit:
+          if (vrOnHandBackHoldCommit != null) {
+            vrOnHandBackHoldCommit!();
+          } else {
+            final ev = mudraCmd.toVrInputEvent();
+            if (ev != null) {
+              if (_activeArbiter != null) {
+                _activeArbiter!.emit(
+                  type: ev.type,
+                  source: ev.source,
+                  data: ev.data,
+                );
+              } else {
+                _input.state.handleEvent(ev);
+              }
+            }
+          }
+        case VrMudraSemanticAction.togglePassthrough:
+          vrOnMudraPassthroughToggle?.call();
+        case VrMudraSemanticAction.confirmSelect:
+        case VrMudraSemanticAction.recenterView:
+        case VrMudraSemanticAction.jump:
+        case VrMudraSemanticAction.customCommand:
+          final ev = mudraCmd.toVrInputEvent();
+          if (ev != null) {
+            if (_activeArbiter != null) {
+              _activeArbiter!.emit(
+                type: ev.type,
+                source: ev.source,
+                data: ev.data,
+              );
+            } else {
+              _input.state.handleEvent(ev);
+            }
+          }
+      }
+    }
+
+    // 1c. Two-hand depth breaststroke ("Nado Espacial 3D") locomotion:
+    //     Bring both hands together -> push forward into depth -> spread wide
+    //     & pull back to glide forward smoothly across any VR world!
+    //     Suppressed whenever Dhyana stacked-hand gate, finger-walk, or a
+    //     discrete eMudra is actively engaged to avoid any gesture collision.
+    final swimSuppressedByMudra =
+        mudraState.gate.stackedDetected ||
+        mudraState.gate.justToggled ||
+        mudraState.walk.isMoving ||
+        mudraState.walk.stanceReady ||
+        mudraState.chargingRule != null;
     final swimUpdate = _swimDetector.update(
       leftHeadRel: leftHand?.isTracked == true
           ? leftHand!.headRelativeMeters
@@ -1327,7 +1429,10 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       rightPinch: rightHand?.isTracked == true
           ? rightHand!.maxPinchStrength
           : 0.0,
-      suppressed: airPainting || _pinchGrabController.isGrabbing,
+      suppressed:
+          airPainting ||
+          _pinchGrabController.isGrabbing ||
+          swimSuppressedByMudra,
     );
     if (vrActiveSwimState.value != swimUpdate) {
       vrActiveSwimState.value = swimUpdate;
