@@ -1,0 +1,63 @@
+import 'package:flutter/foundation.dart';
+import 'package:vrlizate/vrlizate.dart' show ControllerHand;
+
+/// Live visual charging state painted directly over the user's tracked hand
+/// during a stationary **Pinch on Hold** (holographic Mini-Menu charging until
+/// it summons the Giant 3D Menu in front) or **Double Pinch on Hold**
+/// (Back / Exit experience charging ring).
+@immutable
+class VrHandHoldVisualState {
+  const VrHandHoldVisualState({
+    required this.active,
+    required this.progress,
+    required this.isBackHold,
+    required this.hand,
+    required this.label,
+  });
+
+  static const VrHandHoldVisualState idle = VrHandHoldVisualState(
+    active: false,
+    progress: 0.0,
+    isBackHold: false,
+    hand: ControllerHand.right,
+    label: '',
+  );
+
+  final bool active;
+  final double progress;
+  final bool isBackHold;
+  final ControllerHand hand;
+  final String label;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VrHandHoldVisualState &&
+      other.active == active &&
+      (other.progress - progress).abs() < 0.01 &&
+      other.isBackHold == isBackHold &&
+      other.hand == hand &&
+      other.label == label;
+
+  @override
+  int get hashCode =>
+      Object.hash(active, (progress * 100).round(), isBackHold, hand, label);
+}
+
+/// Shared reactive HUD state for the in-hand charging ring (`Pinch on Hold`
+/// Menu vs `Double Pinch on Hold` Back/Exit).
+final ValueNotifier<VrHandHoldVisualState> vrActiveHandHoldHud =
+    ValueNotifier<VrHandHoldVisualState>(VrHandHoldVisualState.idle);
+
+/// Live label of the 3D object or NPC part currently grabbed via Pinch
+/// (e.g. `'Maceta Terracota'`, `'Orbe Lumínico'`, `'👂 Oreja de Valeria'`).
+final ValueNotifier<String?> vrActiveGrabbedObjectLabel = ValueNotifier<String?>(
+  null,
+);
+
+/// Global hook registered by the host app's menu controller so a stationary
+/// **Pinch on Hold** from any scene brings the Giant 3D Menu right to the front.
+VoidCallback? vrOnHandMenuHoldCommit;
+
+/// Global hook registered by the host app's navigation/menu controller so a
+/// **Double Pinch on Hold** performs Back / exits the current experience.
+VoidCallback? vrOnHandBackHoldCommit;

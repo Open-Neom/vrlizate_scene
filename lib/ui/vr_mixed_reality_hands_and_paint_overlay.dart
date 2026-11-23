@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math.dart' as vm;
-import 'package:vrlizate/vrlizate.dart' show VrPinchFinger;
+import 'package:vrlizate/vrlizate.dart' show ControllerHand, VrPinchFinger;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart'
     show VrAvatarAppearance, VrAvatarSpecies;
 
@@ -10,6 +10,7 @@ import '../domain/services/vr_room_boundary_guardian.dart';
 import '../domain/services/vr_spatial_surface_snap.dart';
 import '../src/vr_spatial_tracking.dart';
 import '../utils/constants/vr_scene_constants.dart';
+import 'vr_hand_hold_visual_state.dart';
 import 'vr_hand_widget_pinch_dispatcher.dart';
 
 /// A 3D air-paint ribbon stroke anchored in head-local or room space,
@@ -204,6 +205,7 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
     this.airPaintActive = false,
     this.activePaintColor = const Color(0xFF00E5FF),
     this.grabbedObjectLabel,
+    this.handHoldState,
     this.boundaryState,
     this.depthGrid,
     this.ipdMeters = VrSceneConstants.defaultIpdMeters,
@@ -241,6 +243,7 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
   final bool airPaintActive;
   final Color activePaintColor;
   final String? grabbedObjectLabel;
+  final VrHandHoldVisualState? handHoldState;
   final VrRoomBoundaryState? boundaryState;
   final VrRoomDepthGrid? depthGrid;
   final double ipdMeters;
@@ -483,7 +486,10 @@ class _VrMixedRealityHandsAndPaintOverlayState
                 eyeOffsetMeters: eyeOffsetMeters,
                 activePaintColor: widget.activePaintColor,
                 airPaintActive: widget.airPaintActive,
-                grabbedObjectLabel: widget.grabbedObjectLabel,
+                grabbedObjectLabel:
+                    widget.grabbedObjectLabel ??
+                    vrActiveGrabbedObjectLabel.value,
+                handHoldState: widget.handHoldState ?? vrActiveHandHoldHud.value,
                 leftHoveringWidget: _leftHoveringWidget,
                 rightHoveringWidget: _rightHoveringWidget,
                 widgetTapFlash: recentTapActive,
@@ -681,6 +687,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     required this.activePaintColor,
     required this.airPaintActive,
     required this.grabbedObjectLabel,
+    required this.handHoldState,
     required this.leftHoveringWidget,
     required this.rightHoveringWidget,
     required this.widgetTapFlash,
@@ -696,6 +703,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
   final Color activePaintColor;
   final bool airPaintActive;
   final String? grabbedObjectLabel;
+  final VrHandHoldVisualState handHoldState;
   final bool leftHoveringWidget;
   final bool rightHoveringWidget;
   final bool widgetTapFlash;
@@ -1136,6 +1144,143 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       activeAccent,
       hoveringWidget: hoveringWidget,
     );
+
+    // 7. In-hand Holographic Menu Charging (Single Pinch on Hold) or Back/Exit
+    //    Radial Ring (Double Pinch on Hold) rendered directly above the hand!
+    if (handHoldState.active &&
+        (isRight == (handHoldState.hand == ControllerHand.right))) {
+      final anchorY = math.min(pts[8].dy, pts[12].dy) - 34.0 * scale;
+      final anchor = Offset(handCenter.dx, anchorY);
+      _paintInHandHoldHud(canvas, anchor, scale, handHoldState);
+    }
+  }
+
+  void _paintInHandHoldHud(
+    Canvas canvas,
+    Offset anchor,
+    double scale,
+    VrHandHoldVisualState state,
+  ) {
+    final p = state.progress.clamp(0.0, 1.0);
+    final pct = (p * 100).round();
+    final ringRadius = 22.0 * scale;
+
+    if (!state.isBackHold) {
+      // Single Pinch on Hold -> Holographic Mini-Menu materializing above hand!
+      final cardScale = 0.42 + 0.58 * p;
+      final cardW = 72.0 * scale * cardScale;
+      final cardH = 44.0 * scale * cardScale;
+      final cardCenter = Offset(anchor.dx, anchor.dy - ringRadius - cardH * 0.48);
+      final cardRect = Rect.fromCenter(
+        center: cardCenter,
+        width: cardW,
+        height: cardH,
+      );
+      final rrect = RRect.fromRectAndRadius(
+        cardRect,
+        Radius.circular(8.0 * scale),
+      );
+
+      // Soft cyan-violet holographic aura projecting up from the hand.
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = const Color(0xFF00E5FF).withValues(alpha: 0.24 + 0.28 * p)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9.0),
+      );
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = const Color(0xD6081226).withValues(alpha: 0.55 + 0.40 * p),
+      );
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = const Color(0xFF00E5FF).withValues(alpha: 0.55 + 0.42 * p)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6 * scale,
+      );
+
+      // 6 miniature glowing experience tiles materializing inside the mini menu.
+      final pad = 5.5 * scale * cardScale;
+      final gap = 3.5 * scale * cardScale;
+      final tileW = (cardW - pad * 2 - gap * 2) / 3.0;
+      final tileH = (cardH - pad * 2 - gap) / 2.0;
+      const tileColors = <Color>[
+        Color(0xFF00E5FF),
+        Color(0xFFA78BFA),
+        Color(0xFF34D399),
+        Color(0xFFFBBF24),
+        Color(0xFF38BDF8),
+        Color(0xFFF472B6),
+      ];
+      for (var row = 0; row < 2; row++) {
+        for (var col = 0; col < 3; col++) {
+          final idx = row * 3 + col;
+          final tileAppear = ((p * 6.0) - idx * 0.65).clamp(0.0, 1.0);
+          if (tileAppear <= 0.02) continue;
+          final tx = cardRect.left + pad + col * (tileW + gap);
+          final ty = cardRect.top + pad + row * (tileH + gap);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(tx, ty, tileW, tileH),
+              Radius.circular(2.8 * scale),
+            ),
+            Paint()
+              ..color = tileColors[idx].withValues(alpha: 0.35 + 0.55 * tileAppear),
+          );
+        }
+      }
+    }
+
+    // Radial charging ring directly above the fingertips.
+    final ringColor = state.isBackHold
+        ? const Color(0xFFF87171)
+        : const Color(0xFF00E5FF);
+    canvas.drawCircle(
+      anchor,
+      ringRadius,
+      Paint()
+        ..color = const Color(0xB8071122)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      anchor,
+      ringRadius,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.22)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6 * scale,
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: anchor, radius: ringRadius),
+      -math.pi / 2,
+      p * math.pi * 2,
+      false,
+      Paint()
+        ..color = ringColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.4 * scale
+        ..strokeCap = StrokeCap.round,
+    );
+
+    final caption = state.isBackHold ? '↩ $pct%' : '✨ $pct%';
+    final tp = TextPainter(
+      text: TextSpan(
+        text: caption,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: (9.2 * scale).clamp(8.0, 12.0),
+          fontWeight: FontWeight.w800,
+          shadows: const [Shadow(color: Colors.black87, blurRadius: 4)],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(
+      canvas,
+      Offset(anchor.dx - tp.width * 0.5, anchor.dy - tp.height * 0.5),
+    );
   }
 
   void _paintWristCuff(
@@ -1569,6 +1714,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       oldDelegate.activePaintColor != activePaintColor ||
       oldDelegate.airPaintActive != airPaintActive ||
       oldDelegate.grabbedObjectLabel != grabbedObjectLabel ||
+      oldDelegate.handHoldState != handHoldState ||
       oldDelegate.leftHoveringWidget != leftHoveringWidget ||
       oldDelegate.rightHoveringWidget != rightHoveringWidget ||
       oldDelegate.widgetTapFlash != widgetTapFlash;

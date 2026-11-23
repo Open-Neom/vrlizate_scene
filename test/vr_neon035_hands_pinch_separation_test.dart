@@ -253,5 +253,62 @@ void main() {
         expect(bgTaps, 0);
       },
     );
+
+    testWidgets(
+      'NEON-036: renders in-hand holographic Menu charging card and Double-Pinch Back ring cleanly',
+      (tester) async {
+        final hands = makeHands(pinching: true);
+
+        // 1. Single Pinch on Hold -> Menu charging hologram above hand
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 800,
+                height: 400,
+                child: VrMixedRealityHandsAndPaintOverlay(
+                  stereoSplit: false,
+                  trackedHands: hands,
+                  handHoldState: const VrHandHoldVisualState(
+                    active: true,
+                    progress: 0.65,
+                    isBackHold: false,
+                    hand: ControllerHand.right,
+                    label: 'Menú VRlizate',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        // 2. Double Pinch on Hold -> Back/Exit ring in stereo split
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 800,
+                height: 400,
+                child: VrMixedRealityHandsAndPaintOverlay(
+                  stereoSplit: true,
+                  trackedHands: hands,
+                  handHoldState: const VrHandHoldVisualState(
+                    active: true,
+                    progress: 0.80,
+                    isBackHold: true,
+                    hand: ControllerHand.right,
+                    label: 'Volver a VRlizate',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

@@ -58,6 +58,7 @@ import 'vr_predictive_motion_culler.dart';
 import 'vr_scene_pointer_interaction.dart';
 import 'vr_viewer_profile.dart';
 import 'vr_zenith_recenter.dart';
+import '../ui/vr_hand_hold_visual_state.dart';
 import '../ui/vr_hand_widget_pinch_dispatcher.dart';
 import '../utils/constants/vr_scene_constants.dart';
 import 'openxr/vr_openxr_swapchain_bridge.dart';
@@ -123,7 +124,9 @@ class StereoSceneView extends StatefulWidget {
     this.enablePinchObjectGrab = true,
     this.pinchGrabFilter,
     this.resolvePinchGrabTarget,
+    this.customPinchGrabPicker,
     this.onPinchGrabUpdate,
+    this.onHandPinchEvent,
   });
 
   /// Whether holding an Index–Thumb pinch while aiming at an interactive 3D
@@ -139,8 +142,24 @@ class StereoSceneView extends StatefulWidget {
   /// actually translate in world space.
   final Node? Function(Node hitNode)? resolvePinchGrabTarget;
 
+  /// Optional custom picker evaluated before default raycast when starting a
+  /// 3D Pinch-Grab (supports proximity reach or generous cone selection for
+  /// movable props and interactive NPC parts).
+  final Node? Function(vm.Ray pickRay, vm.Vector3? handWorldPosition)?
+  customPinchGrabPicker;
+
   /// Optional callback invoked on pinch-grab start, 3D move, and release.
   final void Function(VrPinchGrabUpdate update)? onPinchGrabUpdate;
+
+  /// Optional callback receiving semantic mouse-style pinch events (`tap` =
+  /// primary click, `doubleTap` = secondary click, `holdProgress` / `holdCommit`)
+  /// together with the active 3D pick ray and live world-space hand tip.
+  final void Function(
+    VrPinchEvent event,
+    vm.Ray pickRay,
+    vm.Vector3? handWorldPosition,
+  )?
+  onHandPinchEvent;
 
   /// Reserved experimental OpenXR integration hook; currently unused.
   ///
@@ -915,6 +934,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
 
   @override
   void dispose() {
+    if (vrActiveHandHoldHud.value.active) {
+      vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
+    }
     vrHandheldConsoleMode.removeListener(_onDisplayModeChanged);
     VrGraphicsComfortSettings.instance.removeListener(
       _onGraphicsSettingsChanged,
@@ -1192,17 +1214,90 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     evaluateHand(ControllerHand.right, trackedHands?.right);
 
     var indexPinchConsumed = false;
-    var indexTapOrStartFired = false;
+    var indexPrimaryTapFired = false;
+    var indexSecondaryDoubleTapFired = false;
+    VrHandHoldVisualState? nextHoldHud;
+    var commitMenuHold = false;
+    var commitBackHold = false;
+
+    vm.Vector3? handWorldFor(ControllerHand handId) {
+      final s = handId == ControllerHand.left
+          ? trackedHands?.left
+          : trackedHands?.right;
+      if (s == null || !s.isTracked) return null;
+      return vrHeadRelativePointToWorld(_rig, s.pinchTipHeadRelativeMeters);
+    }
+
+    final airPainting = trackedHands?.airPaintActive ?? false;
     for (final pinch in emittedPinches) {
       final consumed = _dispatchHandPinchEvent(pinch);
+      if (view.onHandPinchEvent != null) {
+        view.onHandPinchEvent!(
+          pinch,
+          _input.ray,
+          handWorldFor(pinch.hand),
+        );
+      }
       if (pinch.finger == VrPinchFinger.indexFinger) {
         if (consumed) {
           indexPinchConsumed = true;
-        } else if (pinch.kind == VrPinchGestureKind.tap ||
-            pinch.kind == VrPinchGestureKind.doubleTap) {
-          indexTapOrStartFired = true;
+        } else if (pinch.kind == VrPinchGestureKind.tap) {
+          indexPrimaryTapFired = true;
+        } else if (pinch.kind == VrPinchGestureKind.doubleTap) {
+          indexSecondaryDoubleTapFired = true;
+        } else if (pinch.kind == VrPinchGestureKind.holdProgress &&
+            !airPainting &&
+            (pinch.isDoublePinchHold || !_pinchGrabController.isGrabbing)) {
+          nextHoldHud = VrHandHoldVisualState(
+            active: true,
+            progress: pinch.holdProgress,
+            isBackHold: pinch.isDoublePinchHold,
+            hand: pinch.hand,
+            label: pinch.isDoublePinchHold
+                ? 'Volver a VRlizate'
+                : 'Menú VRlizate',
+          );
+        } else if (pinch.kind == VrPinchGestureKind.holdCommit &&
+            !airPainting &&
+            (pinch.isDoublePinchHold || !_pinchGrabController.isGrabbing)) {
+          if (pinch.isDoublePinchHold) {
+            commitBackHold = true;
+          } else {
+            commitMenuHold = true;
+          }
         }
       }
+    }
+
+    if (commitMenuHold) {
+      if (vrActiveHandHoldHud.value.active) {
+        vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
+      }
+      if (view.enableHaptics) HapticFeedback.heavyImpact();
+      vrOnHandMenuHoldCommit?.call();
+    } else if (commitBackHold) {
+      if (vrActiveHandHoldHud.value.active) {
+        vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
+      }
+      if (view.enableHaptics) HapticFeedback.heavyImpact();
+      if (vrOnHandBackHoldCommit != null) {
+        vrOnHandBackHoldCommit!();
+      } else if (_activeArbiter != null) {
+        _activeArbiter!.emit(
+          type: VrInputType.back,
+          source: VrInputSource.cameraHand,
+          data: const <String, dynamic>{
+            'handPinch': true,
+            'doublePinchHold': true,
+          },
+        );
+      }
+    } else if (nextHoldHud != null) {
+      if (vrActiveHandHoldHud.value != nextHoldHud) {
+        vrActiveHandHoldHud.value = nextHoldHud;
+      }
+    } else if (vrActiveHandHoldHud.value.active) {
+      vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
     }
 
     // 2. Drive the 3D pointing ray from a raised active hand (never overriding
@@ -1237,6 +1332,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
       final hasAnyTrackedHand = trackedHands?.hasTrackedHand == true;
       if (!hasAnyTrackedHand) {
+        if (vrActiveHandHoldHud.value.active) {
+          vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
+        }
         if (_pinchGrabController.isGrabbing) {
           final endUpdate = _pinchGrabController.update(
             rig: _rig,
@@ -1273,7 +1371,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
 
       final justPinched = pinching && !_beaconHandPinchWasDown;
-      prePinchSample = (justPinched || indexTapOrStartFired)
+      prePinchSample =
+          (justPinched || indexPrimaryTapFired || indexSecondaryDoubleTapFired)
           ? _handAimHistory.sampleAt(timeSeconds - 0.10)
           : null;
       _beaconHandPointerPayload['laserX'] =
@@ -1303,7 +1402,10 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
     }
 
-    if (indexTapOrStartFired && !indexPinchConsumed && !_pinchGrabController.isGrabbing) {
+    // Mouse-style Primary Click (single Pinch tap) & Secondary Click (Double Pinch).
+    if (indexPrimaryTapFired &&
+        !indexPinchConsumed &&
+        !_pinchGrabController.isGrabbing) {
       if (_activeArbiter != null) {
         _activeArbiter!.emit(
           type: VrInputType.select,
@@ -1323,12 +1425,27 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           if (view.enableHaptics) HapticFeedback.selectionClick();
         }
       }
+    } else if (indexSecondaryDoubleTapFired &&
+        !indexPinchConsumed &&
+        !_pinchGrabController.isGrabbing) {
+      if (view.enableHaptics) HapticFeedback.mediumImpact();
+      if (_activeArbiter != null) {
+        _activeArbiter!.emit(
+          type: VrInputType.buttonY,
+          source: VrInputSource.cameraHand,
+          data: const <String, dynamic>{
+            'handPinch': true,
+            'secondaryPinch': true,
+          },
+        );
+      }
     }
 
     // 3. Direct 3D Pinch-Grab & Move (X/Y + live metric palm depth Z):
     //    Holding Index–Thumb pinch moves the touched 3D object (or resolved
-    //    container such as the giant 3D menu panel) wherever the hand moves in
-    //    3D space (suppressed while Air Paint is actively painting).
+    //    container such as the giant 3D menu panel, planters, or props)
+    //    wherever the hand moves in 3D space (suppressed during Air Paint or
+    //    Double-Pinch Back Hold).
     if (view.enablePinchObjectGrab) {
       final pickRay = prePinchSample != null
           ? vm.Ray.originDirection(
@@ -1336,16 +1453,26 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
               prePinchSample.direction,
             )
           : _input.ray;
+      final activeHandWorld =
+          handWorldFor(ControllerHand.right) ??
+          handWorldFor(ControllerHand.left);
+      final isBackHoldActive = nextHoldHud?.isBackHold == true;
       final grabUpdate = _pinchGrabController.update(
         rig: _rig,
         trackedHands: trackedHands,
-        pickTarget: () => _pickInputNode(pickRay),
+        pickTarget: () =>
+            view.customPinchGrabPicker?.call(pickRay, activeHandWorld) ??
+            _pickInputNode(pickRay),
         canGrabNode: view.pinchGrabFilter,
         resolveGrabTarget: view.resolvePinchGrabTarget,
-        suppressNewGrab:
-            indexPinchConsumed || (trackedHands?.airPaintActive ?? false),
+        suppressNewGrab: indexPinchConsumed || airPainting || isBackHoldActive,
       );
       if (grabUpdate != null) {
+        if (grabUpdate.phase == VrPinchGrabPhase.start &&
+            vrActiveHandHoldHud.value.active &&
+            !vrActiveHandHoldHud.value.isBackHold) {
+          vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
+        }
         view.onPinchGrabUpdate?.call(grabUpdate);
         if (view.enableHaptics &&
             (grabUpdate.phase == VrPinchGrabPhase.start ||
