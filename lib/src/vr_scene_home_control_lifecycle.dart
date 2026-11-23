@@ -1,3 +1,8 @@
+/// Default visibility for the floating world-locked 3D HOME button in
+/// `StereoSceneView`. Disabled by default because holding `B` / Back already
+/// prompts returning to VRlizate Home without cluttering the 3D scene.
+const bool vrSceneDefaultShowHomeControl = false;
+
 /// Guards asynchronous HOME-label creation across visibility, scene and scope
 /// changes. Old completions cannot attach nodes or release a newer attempt.
 class VrSceneHomeControlLifecycle {

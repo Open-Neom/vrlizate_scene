@@ -106,4 +106,16 @@ void main() {
       expect(selected, 0);
     },
   );
+
+  test(
+    'floating 3D HOME button defaults to disabled because hold-B returns home',
+    () {
+      expect(vrSceneDefaultShowHomeControl, isFalse);
+      final lifecycle = VrSceneHomeControlLifecycle(
+        enabled: vrSceneDefaultShowHomeControl,
+      );
+      expect(lifecycle.enabled, isFalse);
+      expect(lifecycle.begin(), isNull);
+    },
+  );
 }

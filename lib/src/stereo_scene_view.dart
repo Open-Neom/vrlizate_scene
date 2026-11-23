@@ -99,7 +99,7 @@ class StereoSceneView extends StatefulWidget {
     this.onGazeHoverChanged,
     this.gazeFilter,
     this.showReticle = true,
-    this.showHomeControl = true,
+    this.showHomeControl = vrSceneDefaultShowHomeControl,
     this.showControllerFeedback = true,
     this.quality,
     this.fixedFoveation,
@@ -259,8 +259,10 @@ class StereoSceneView extends StatefulWidget {
   final bool showReticle;
 
   /// Whether to add the renderer's floating, world-locked HOME button.
-  /// Disable when the experience supplies its own in-world HOME action.
-  /// Resource-loading/failure recovery still exposes the navigation back action.
+  /// Defaults to `false` because holding `B` / Back already prompts returning
+  /// to VRlizate Home. Opt in with `true` only if an experience needs an
+  /// explicit floating 3D HOME plate. Resource-loading/failure recovery still
+  /// exposes the navigation back action.
   final bool showHomeControl;
 
   /// Whether to allocate and draw the controller's 3D status overlay.
