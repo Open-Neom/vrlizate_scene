@@ -326,6 +326,12 @@ class StereoSceneView extends StatefulWidget {
   /// Return null when no current reading is available. With adaptive quality
   /// enabled, thermal pressure can reduce quality, and cooling plus sustained
   /// frame headroom can restore it up to the requested preset.
+  /// Optional host-registered fallback thermal status reader used by all
+  /// [StereoSceneView] instances that do not pass an explicit
+  /// [readThermalStatus]. Enables automatic thermal quality recovery
+  /// (`onRecovery`) across every scene rather than one-way degradation.
+  static Future<int?> Function()? defaultReadThermalStatus;
+
   final Future<int?> Function()? readThermalStatus;
 
   /// Change this value when replacing content within a retained [scene].
@@ -1940,7 +1946,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       _qualityMonitor.resetThermalEvidence();
     }
     _qualityPolicy.targetRefreshRateHz = target;
-    _qualityMonitor.setThermalStatusReader(view.readThermalStatus);
+    _qualityMonitor.setThermalStatusReader(
+      view.readThermalStatus ?? StereoSceneView.defaultReadThermalStatus,
+    );
     _qualityMonitor.setActiveForContext(context, enabled: view.dynamicScaling);
   }
 
