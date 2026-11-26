@@ -1,7 +1,12 @@
 # Changelog
 
-## 1.0.0 - 2026-11-06
+## 1.0.0 - 2026-11-25
 
+- Integrate live `vrlizate_mudras` engine into `StereoSceneView` with Single Gesture Owner gating, Dhyana activation, `Padacāra` finger-walk, Chakra-Turn 360° world rotation, Astrolabe HUD, Anjali/Hakini hooks, isotropic `worldLandmarks21` propagation, and 1D/2D/3D multi-view HUD badge.
+- Add Mixed Reality & spatial authoring capabilities: `VrArHandOcclusionMask` (real hand occlusion & translucent AR passthrough silhouettes), Wall/Desk Surface Snap, Depth Occlusion Grid, Spatial Multi-Window Manager, 2D-to-3D Spatial Photo Mesh Builder, and mouse-style pinch routing / 3D pinch-grab depth manipulation / Air Paint live repaint.
+- Add volumetric avatar-personalized hands, avatar anti-overlap separation, two-hand breaststroke swim locomotion HUD, and `StereoSceneView.defaultReadThermalStatus` for automatic thermal quality recovery across all scenes.
+- Promote automatic KTX2 `ASTC 4×4` + Toksvig PBR cooking in `RetainedSceneAdapter`, GPU Fresnel animated water (`VrAnimatedWaterController`, `VrWaterNormalBank`), and atmospheric height-fog (`VrAtmosphericFogProfile`), and remove obsolete OpenGLES Y-flip in SGSR1/lens-warp shaders.
+- Disable floating 3D HOME button by default (Hold-`B` returns home cleanly) and route hands-free modal confirm/cancel cleanly.
 - Require `vrlizate ^1.13.0` for procedural curves, edge-turn input and renderer
   sessions; the previous `^1.12.0` lower bound admitted an incompatible engine.
 - Harden `VrPhysicalGuardianService` (filter obstacle confidence `< 0.30`, separate manual passthrough blend from temporary Guardian proximity floor, and respect `VrPassthroughMode.off`) and bound voxel/contour retention in `VrSyntheticLidarScanner` and `VrMultiCameraSpaceMapper` (`A06`, `A10`).
