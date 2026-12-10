@@ -112,6 +112,8 @@ class VrTrackedHandSample {
     double? palmDepthMeters,
     vm.Vector3? velocityMetersPerSec,
     required this.confidence,
+    this.captureTimestampMicros,
+    this.holdCaptureTimestampMicros,
     this.raised = false,
     this.pinchStrength = 0.0,
     this.activePinchFinger,
@@ -161,6 +163,14 @@ class VrTrackedHandSample {
   /// palm in meters (`~0.24..1.45 m`), derived from ARCore depth and/or live
   /// 21-pt palm-span projection (`wrist(0) <-> middleMCP(9)`).
   final double palmDepthMeters;
+  /// Local monotonic time of the latest observed hand capture. Predictions
+  /// retain their original capture time, or use -1 when none is available.
+  final int? captureTimestampMicros;
+
+  /// Capture reached by every camera contributing to this hand's gesture.
+  /// A repeated view cannot sustain a discrete hold on its own.
+  final int? holdCaptureTimestampMicros;
+
   final double confidence;
   final bool raised;
   final double pinchStrength;

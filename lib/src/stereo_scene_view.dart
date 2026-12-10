@@ -117,6 +117,7 @@ class StereoSceneView extends StatefulWidget {
     this.qualityContext,
     this.onQualityChanged,
     this.onTick,
+    this.onNavigationApplied,
     this.look,
     this.convergenceDistance = 1.8,
     this.arbiter,
@@ -175,6 +176,10 @@ class StereoSceneView extends StatefulWidget {
   /// Current controller ray (or head gaze), before demo listeners and per tick.
   /// The ray is reused: copy its vectors if retaining it for drag/input logic.
   final void Function(vm.Ray ray)? onInteractionRay;
+
+  /// Observe accepted virtual motion, for example to constrain walking to a
+  /// room or track a traversal. Motion from head tracking is independent.
+  final VrScenePlanarNavigation? onNavigationApplied;
 
   /// Disable for grid puzzles, seated experiences and vehicle-owned motion.
   final bool locomotionEnabled;
@@ -394,6 +399,7 @@ class _ReadyStereoSceneView extends StatefulWidget {
 
 class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     with WidgetsBindingObserver {
+  static final Stopwatch _mudraClock = Stopwatch()..start();
   StereoSceneView get view => widget.configuration;
   late final StereoHeadRig _rig =
       view.rig ??
@@ -999,7 +1005,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       systemGazeEnabled: systemGazeEnabled,
     );
     final hadPointer = _input.pointerActive;
-    _input.update(dt);
+    _input.update(dt, onNavigationApplied: view.onNavigationApplied);
     final spatialBridge = _spatialBridge;
     if (spatialBridge != null) {
       final nativeVioActive = _spatial?.isTracking ?? false;
@@ -1343,6 +1349,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       if (s == null || !s.isTracked) return null;
       return VrMudraHandInput(
         tracked: s.isTracked,
+        captureTimestampMicros:
+            s.captureTimestampMicros ?? trackedHands?.timestampMicros,
+        holdCaptureTimestampMicros: s.holdCaptureTimestampMicros,
         confidence: s.confidence,
         landmarks21Normalized: s.landmarks21Normalized,
         worldLandmarks21: s.worldLandmarks21,
@@ -1358,7 +1367,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     final mudraState = vrSharedMudraEngine.update(
       leftInput: toMudraInput(leftHand),
       rightInput: toMudraInput(rightHand),
-      timeSeconds: timeSeconds,
+      timeSeconds: _mudraClock.elapsedMicroseconds / Duration.microsecondsPerSecond,
       suppressed: airPainting || _pinchGrabController.isGrabbing,
     );
     if (mudraState.gate.justToggled && view.enableHaptics) {
@@ -1379,7 +1388,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           active: navEvent.active,
         );
       } else {
-        _input.state.handleEvent(navEvent);
+        _input.handleEvent(navEvent);
       }
     }
     if (mudraState.worldTurn.isTurning || _mudraLookWasEmitting) {
@@ -1393,7 +1402,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           active: lookEvent.active,
         );
       } else {
-        _input.state.handleEvent(lookEvent);
+        _input.handleEvent(lookEvent);
       }
     }
     final mudraCmd = mudraState.triggeredEvent;
@@ -1539,7 +1548,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           active: swimUpdate.isMoving,
         );
       } else {
-        _input.state.handleEvent(
+        _input.handleEvent(
           VrInputEvent(
             type: VrInputType.navigate,
             source: VrInputSource.cameraHand,

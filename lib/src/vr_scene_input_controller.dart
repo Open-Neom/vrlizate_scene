@@ -13,6 +13,17 @@ import 'package:vrlizate/vrlizate.dart'
 import 'stereo_head_rig.dart';
 import 'vr_stick_look.dart';
 
+/// Called immediately after input moves or turns the rig, before physical
+/// tracking. X/Z are the world-space position before the step; lookYawDelta
+/// is the signed right-stick rotation in radians, excluding left-stick turns.
+typedef VrScenePlanarNavigation = void Function(
+  double previousX,
+  double previousZ,
+  VrInputSource? moveSource,
+  double lookYawDelta,
+  VrInputSource? lookSource,
+);
+
 /// CPU-only input integration shared by the widget and its regression tests.
 /// Pick callbacks must restrict hits to the currently interactive scene/modal.
 class VrSceneInputController {
@@ -190,20 +201,43 @@ class VrSceneInputController {
     }
   }
 
-  void update(double dt) {
+  void update(double dt, {VrScenePlanarNavigation? onNavigationApplied}) {
+    if (onNavigationApplied == null) {
+      _integrate(dt);
+      return;
+    }
+    final previousX = rig.eyeCenter.x;
+    final previousZ = rig.eyeCenter.z;
+    final lookYawDelta = _integrate(dt);
+    if (rig.eyeCenter.x != previousX ||
+        rig.eyeCenter.z != previousZ ||
+        lookYawDelta != 0) {
+      onNavigationApplied(
+        previousX,
+        previousZ,
+        _movementSource,
+        lookYawDelta,
+        _lookSource,
+      );
+    }
+  }
+
+  double _integrate(double dt) {
     state.update(dt);
     if (!dt.isFinite || dt < 0) {
       reset();
-      return;
+      return 0;
     }
-    if (dt == 0) return;
+    if (dt == 0) return 0;
     // Avoid a large teleport after a paused/resumed frame.
     final step = dt.clamp(0.0, 0.1);
+    var lookYawDelta = 0.0;
     if (lookInputEnabled && (state.lookX != 0 || state.lookY != 0)) {
       // Yaw is relative in the tracker, so the head rig keeps it. Pitch is
       // absolute (gravity-referenced) there and would erase a stick delta on
       // the next sample; accumulate it as a composed body offset instead.
-      rig.rotate(-state.lookX * 1.8 * step, 0);
+      lookYawDelta = -state.lookX * 1.8 * step;
+      rig.rotate(lookYawDelta, 0);
       rig.bodyPitch =
           (rig.bodyPitch + VrStickLook.pitchDelta(state.lookY, step)).clamp(
             -1.45,
@@ -221,9 +255,9 @@ class VrSceneInputController {
       // A physical gamepad's right yaw still overrides the assisted turn.
       manualLook: lookInputEnabled && state.lookX.abs() > .015,
     );
-    if (!locomotionEnabled) return;
+    if (!locomotionEnabled) return lookYawDelta;
     rig.bodyYaw += movement.yawDelta;
-    if (state.moveX == 0 && state.moveY == 0) return;
+    if (state.moveX == 0 && state.moveY == 0) return lookYawDelta;
     state.writeMovement(
       _movement,
       forward: rig.forward,
@@ -234,6 +268,7 @@ class VrSceneInputController {
       movementY: movement.movementY,
     );
     rig.eyeCenter.add(_movement);
+    return lookYawDelta;
   }
 
   void reset() {
