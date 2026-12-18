@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
+import 'pbr_texture_library.dart';
+import 'pbr_texture_synth.dart';
 import 'vr_mesh_tangents.dart';
 
 /// Pure-Dart CPU mesh buffers produced by [VrArchitectureMeshBuilder].
@@ -1319,16 +1322,78 @@ final class VrMonumentBlueprint {
     }
     for (final batch in batches) {
       if (batch.meshData.isEmpty) continue;
-      root.add(
-        Node(
-          name: '${id}_${batch.name}',
-          mesh: Mesh(batch.meshData.toMeshGeometry(), batch.createMaterial()),
-        )
-          ..shadowStatic = shadowStatic
-          ..raycastable = raycastable,
-      );
+      final material = batch.createMaterial();
+      final lower = batch.name.toLowerCase();
+      if (lower.contains('glass')) {
+        material
+          ..clearcoat = 0.72
+          ..clearcoatRoughness = 0.08;
+      } else if (lower.contains('velvet') ||
+          lower.contains('curtain') ||
+          lower.contains('fabric')) {
+        material
+          ..sheenColor = vm.Vector4(
+            (batch.baseColor.r * 1.15).clamp(0.0, 1.0),
+            (batch.baseColor.g * 1.15).clamp(0.0, 1.0),
+            (batch.baseColor.b * 1.15).clamp(0.0, 1.0),
+            1.0,
+          )
+          ..sheenRoughness = 0.62;
+      }
+      final node = Node(
+        name: '${id}_${batch.name}',
+        mesh: Mesh(batch.meshData.toMeshGeometry(), material),
+      )
+        ..shadowStatic = shadowStatic
+        ..raycastable = raycastable;
+      root.add(node);
+      if (Scene.isReadyToRender && !lower.contains('glass')) {
+        final surface = _surfaceForMonumentBatch(lower, batch.metallic);
+        if (surface != null) {
+          unawaited(
+            PbrTextureLibrary.apply(
+              material,
+              PbrTextureRequest(surface, seed: batch.name.hashCode.abs() % 97 + 1),
+              isCurrent: () => node.parent != null,
+              tint: batch.baseColor,
+              normalScale: lower.contains('terracotta') || lower.contains('brick')
+                  ? 0.78
+                  : 0.58,
+              roughnessFactor: batch.roughness.clamp(0.2, 1.0),
+              metallicFactor: batch.metallic,
+            ),
+          );
+        }
+      }
     }
     return root;
+  }
+
+  static PbrSurface? _surfaceForMonumentBatch(String lower, double metallic) {
+    if (lower.contains('copper') ||
+        lower.contains('bronze') ||
+        lower.contains('gold') ||
+        lower.contains('brass') ||
+        lower.contains('metal') ||
+        metallic >= 0.45) {
+      return PbrSurface.metalPlates;
+    }
+    if (lower.contains('terracotta') || lower.contains('brick')) {
+      return PbrSurface.bricks;
+    }
+    if (lower.contains('wood') || lower.contains('oak') || lower.contains('stage')) {
+      return PbrSurface.planks;
+    }
+    if (lower.contains('velvet') || lower.contains('curtain') || lower.contains('fabric')) {
+      return PbrSurface.fabric;
+    }
+    if (lower.contains('slate') || lower.contains('stone') || lower.contains('floor')) {
+      return PbrSurface.flagstones;
+    }
+    if (lower.contains('marble')) {
+      return PbrSurface.marble;
+    }
+    return PbrSurface.plaster;
   }
 }
 

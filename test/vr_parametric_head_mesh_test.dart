@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart';
+import 'package:vrlizate_scene/src/avatar/vr_avatar_face_texture.dart';
 import 'package:vrlizate_scene/src/avatar/vr_avatar_geometry.dart';
 import 'package:vrlizate_scene/src/avatar/vr_avatar_motion_frame.dart';
 import 'package:vrlizate_scene/src/avatar/vr_avatar_plan.dart';
@@ -192,6 +193,50 @@ void main() {
         targetLandmarks: customRig,
       );
       expect(fitted.countFlippedTriangles([0.8, 0.5, 0.0, 0.0, 0.0]), 0);
+    });
+
+    test('synthesizes UV portrait RGBA texture with distinct facial features and opaque alpha', () {
+      final appearance = VrAvatarAppearance(
+        species: VrAvatarSpecies.human,
+        skinToneArgb: 0xFFE6B792,
+        eyeColorArgb: 0xFF1D4ED8,
+        hairColorArgb: 0xFF2B1D14,
+      );
+      const size = 128;
+      final rgba = VrAvatarFaceTextureGenerator.synthesizeRgba(
+        appearance,
+        size: size,
+      );
+      expect(rgba.length, size * size * 4);
+
+      // Every texel must be fully opaque (alpha = 255)
+      for (var i = 3; i < rgba.length; i += 4) {
+        expect(rgba[i], 255);
+      }
+
+      // Compare anterior face (u ~ 0.5, v ~ 0.45..0.75) vs posterior skull (u = 0.05)
+      // to verify eyes, eyebrows, and lips render with visible luminance contrast.
+      int backIdx = ((size ~/ 2) * size + (size * 0.05).round()) * 4;
+      final backR = rgba[backIdx];
+      final backG = rgba[backIdx + 1];
+      final backB = rgba[backIdx + 2];
+
+      var distinctFacePixels = 0;
+      for (var py = (size * 0.25).round(); py < (size * 0.85).round(); py++) {
+        for (var px = (size * 0.30).round(); px < (size * 0.70).round(); px++) {
+          final idx = (py * size + px) * 4;
+          final diff =
+              (rgba[idx] - backR).abs() +
+              (rgba[idx + 1] - backG).abs() +
+              (rgba[idx + 2] - backB).abs();
+          if (diff > 45) distinctFacePixels++;
+        }
+      }
+      expect(
+        distinctFacePixels,
+        greaterThan(120),
+        reason: 'Portrait UV texture should paint clear eyebrows, irises, and lips over skin tone',
+      );
     });
   });
 }

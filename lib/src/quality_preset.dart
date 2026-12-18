@@ -69,13 +69,13 @@ class VrQualityPreset {
     bloomEnabled: false,
   );
 
-  /// High tier: native resolution with MSAA. Bloom is opt-in (ultra).
+  /// High tier: native resolution with MSAA, 2048px shadows, GTAO and subtle HDR bloom.
   static const high = VrQualityPreset(
     tier: VrQualityTier.high,
     pixelRatioScale: 1.0,
     antiAliasing: AntiAliasingMode.msaa,
     shadowMapResolution: 2048,
-    bloomEnabled: false,
+    bloomEnabled: true,
   );
 
   /// Ultra tier: razor-sharp 1.15x supersampling, MSAA and HDR bloom for maximum VR lens clarity.

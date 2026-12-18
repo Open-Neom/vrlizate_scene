@@ -47,7 +47,7 @@ abstract final class VrDevicePerformanceCatalog {
   static const samsungGalaxyS25Ultra = VrDevicePerformanceProfile(
     id: 'samsung_galaxy_s25_ultra',
     label: 'Samsung Galaxy S25 Ultra',
-    initialTier: VrQualityTier.medium,
+    initialTier: VrQualityTier.high,
     displayMaxHz: 120,
   );
 

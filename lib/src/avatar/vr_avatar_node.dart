@@ -5,9 +5,11 @@ import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart';
 
 import '../vr_mesh_tangents.dart';
+import 'vr_avatar_face_texture.dart';
 import 'vr_avatar_geometry.dart';
 import 'vr_avatar_motion_frame.dart';
 import 'vr_avatar_plan.dart';
+import 'vr_parametric_head_mesh.dart';
 
 export 'package:vrlizate_avatar/vrlizate_avatar.dart'
     show VrAvatarPose, VrShoulderKinematics;
@@ -53,7 +55,11 @@ class VrAvatarNode {
   final _materials = <VrAvatarSurface, fs.PhysicallyBasedMaterial>{};
   final _batches = <(VrAvatarShape, VrAvatarSurface), _AvatarBatch>{};
   final vm.Matrix4 _delta = vm.Matrix4.identity();
+  final vm.Matrix4 _headTransformScratch = vm.Matrix4.identity();
   final VrAvatarMotionFrame _motionFrame = VrAvatarMotionFrame();
+  fs.Node? _parametricHeadNode;
+  VrAvatarPart? _parametricHeadAnchor;
+  double _parametricHeadScale = 1.0;
   VrAvatarAppearance _appearance;
   VrAvatarDetail _detail;
   VrAvatarPose? _pose;
@@ -74,6 +80,28 @@ class VrAvatarNode {
   /// Render submission groups. Stereo/shadows may submit each group more than
   /// once; this is not a measured hardware draw-call count.
   int get batchCount => _batches.length;
+
+  /// True when this human near-LOD avatar has mounted the sculpted Anyone3D
+  /// [VrParametricHeadMesh] with 5 real-time GPU facial morph targets.
+  bool get hasParametricHead => _parametricHeadNode != null;
+
+  static const Set<String> _parametricReplacedPartIds = <String>{
+    'head',
+    'nose',
+    'brow_-1.0',
+    'brow_1.0',
+    'eye_sclera_-1.0',
+    'eye_sclera_1.0',
+    'eye_iris_-1.0',
+    'eye_iris_1.0',
+    'eye_-1.0',
+    'eye_1.0',
+    'eye_glint_-1.0',
+    'eye_glint_1.0',
+    'smile_left',
+    'smile_right',
+    'mouth_lower',
+  };
 
   /// Applies an explicit procedural [pose] (sit, walk, wave, head look, blink,
   /// smile, jawOpen lip-sync) layered with or replacing idle motion.
@@ -104,7 +132,10 @@ class VrAvatarNode {
         appearance.cosmeticId != previous.cosmeticId ||
         appearance.hairStyle != previous.hairStyle ||
         appearance.facialHair != previous.facialHair ||
-        appearance.eyewear != previous.eyewear;
+        appearance.eyewear != previous.eyewear ||
+        appearance.skinToneArgb != previous.skinToneArgb ||
+        appearance.hairColorArgb != previous.hairColorArgb ||
+        appearance.eyeColorArgb != previous.eyeColorArgb;
     final proportionsChanged =
         appearance.heightMeters != previous.heightMeters ||
         appearance.headScale != previous.headScale ||
@@ -219,6 +250,30 @@ class VrAvatarNode {
       }, recomputeWinding: false);
       batch.node.markTransformDirty();
     }
+    final pHead = _parametricHeadNode;
+    final anchor = _parametricHeadAnchor;
+    if (pHead != null && anchor != null) {
+      _motionFrame.transformPart(
+        part: anchor,
+        outTransform: _headTransformScratch,
+        scratchDelta: _delta,
+      );
+      // Extract animated world translation + rotation while preserving uniform
+      // sculpted head radius scale (instead of stretching the unit sphere).
+      final pos = _headTransformScratch.getTranslation();
+      final rot = vm.Quaternion.identity();
+      final scale = vm.Vector3.zero();
+      _headTransformScratch.decompose(pos, rot, scale);
+      pHead.localTransform = vm.Matrix4.compose(
+        pos,
+        rot,
+        vm.Vector3.all(_parametricHeadScale),
+      );
+      pHead.markTransformDirty();
+      if (effectivePose != null) {
+        pHead.setMorphWeights(effectivePose.morphWeights);
+      }
+    }
   }
 
   /// Detaches the owned subtree. Shared immutable primitives stay available to
@@ -233,9 +288,15 @@ class VrAvatarNode {
     _materials.clear();
   }
 
-  Map<(VrAvatarShape, VrAvatarSurface), List<VrAvatarPart>> _groupParts() {
+  Map<(VrAvatarShape, VrAvatarSurface), List<VrAvatarPart>> _groupParts({
+    bool skipParametricFaceParts = false,
+  }) {
     final groups = <(VrAvatarShape, VrAvatarSurface), List<VrAvatarPart>>{};
     for (final part in _plan.partsFor(_detail)) {
+      if (skipParametricFaceParts &&
+          _parametricReplacedPartIds.contains(part.id)) {
+        continue;
+      }
       groups.putIfAbsent((part.shape, part.surface), () => []).add(part);
     }
     return groups;
@@ -244,7 +305,23 @@ class VrAvatarNode {
   void _buildBatches() {
     _clearBatches();
     _sway.localTransform = vm.Matrix4.identity();
-    for (final entry in _groupParts().entries) {
+    final useParametricHead =
+        _appearance.species == VrAvatarSpecies.human &&
+        _detail == VrAvatarDetail.near &&
+        fs.Scene.isReadyToRender;
+    VrAvatarPart? headAnchor;
+    if (useParametricHead) {
+      for (final p in _plan.partsFor(_detail)) {
+        if (p.id == 'head') {
+          headAnchor = p;
+          break;
+        }
+      }
+    }
+    final mountParametric = useParametricHead && headAnchor != null;
+    for (final entry in _groupParts(
+      skipParametricFaceParts: mountParametric,
+    ).entries) {
       final mesh = fs.InstancedMesh(
         geometry: VrAvatarGeometryCache.geometry(entry.key.$1, _detail),
         material: _materials[entry.key.$2]!,
@@ -272,6 +349,47 @@ class VrAvatarNode {
       _sway.add(node);
       _batches[entry.key] = _AvatarBatch(node, mesh, entry.value);
     }
+    if (mountParametric) {
+      final headPos = vm.Vector3.zero();
+      final headRot = vm.Quaternion.identity();
+      final headScale = vm.Vector3.zero();
+      headAnchor.transform.decompose(headPos, headRot, headScale);
+      // VrParametricHeadMesh radius is 0.125 m (0.25 m diameter); match plan's head height.
+      _parametricHeadScale = (headScale.y / 0.25).clamp(0.45, 2.8);
+      final headMesh = VrParametricHeadMesh.build(
+        appearance: _appearance,
+        radiusMeters: 0.125,
+      );
+      final faceTex = VrAvatarFaceTextureGenerator.buildTexture(_appearance);
+      final skinLinear = vrAvatarLinearArgb(_appearance.skinToneArgb);
+      final headMat = fs.PhysicallyBasedMaterial()
+        ..baseColorTexture = faceTex
+        ..baseColorFactor = vm.Vector4(1.0, 1.0, 1.0, 1.0)
+        ..metallicFactor = 0.0
+        ..roughnessFactor = 0.54
+        ..sheenColor = vm.Vector4(
+          (skinLinear.x * 0.45 + 0.18).clamp(0.0, 1.0),
+          (skinLinear.y * 0.36 + 0.12).clamp(0.0, 1.0),
+          (skinLinear.z * 0.32 + 0.10).clamp(0.0, 1.0),
+          1.0,
+        )
+        ..sheenRoughness = 0.72
+        ..vertexColorWeight = 0.0;
+      final pNode = fs.Node(
+        name: 'vr_avatar_parametric_head',
+        mesh: fs.Mesh(headMesh.toMorphedGeometry(), headMat),
+      )
+        ..raycastable = false
+        ..shadowCastingMode = fs.ShadowCastingMode.on
+        ..localTransform = vm.Matrix4.compose(
+          headPos,
+          headRot,
+          vm.Vector3.all(_parametricHeadScale),
+        );
+      _sway.add(pNode);
+      _parametricHeadNode = pNode;
+      _parametricHeadAnchor = headAnchor;
+    }
     _sway.markTransformDirty();
   }
 
@@ -281,6 +399,9 @@ class VrAvatarNode {
       batch.mesh.clearInstances();
     }
     _batches.clear();
+    _parametricHeadNode?.detach();
+    _parametricHeadNode = null;
+    _parametricHeadAnchor = null;
   }
 
   void _updateMaterials() {
@@ -315,7 +436,16 @@ class VrAvatarNode {
     _materials[VrAvatarSurface.body]!
       ..baseColorFactor = body
       ..metallicFactor = bodyMetallic
-      ..roughnessFactor = bodyRoughness
+      ..roughnessFactor = species == VrAvatarSpecies.human ? .78 : bodyRoughness
+      ..sheenColor = species == VrAvatarSpecies.human
+          ? vm.Vector4(
+              (body.x * 0.55 + 0.16).clamp(0.0, 1.0),
+              (body.y * 0.55 + 0.16).clamp(0.0, 1.0),
+              (body.z * 0.55 + 0.18).clamp(0.0, 1.0),
+              1.0,
+            )
+          : vm.Vector4.zero()
+      ..sheenRoughness = 0.68
       ..emissiveFactor = species == VrAvatarSpecies.orb
           ? vm.Vector4(body.x * .04, body.y * .04, body.z * .04, 1)
           : vm.Vector4(0, 0, 0, 1);
@@ -365,21 +495,32 @@ class VrAvatarNode {
     _materials[VrAvatarSurface.skin]!
       ..baseColorFactor = skinColor
       ..metallicFactor = 0
-      ..roughnessFactor = .64
+      ..roughnessFactor = .56
+      ..sheenColor = vm.Vector4(
+        (skinColor.x * 0.42 + 0.15).clamp(0.0, 1.0),
+        (skinColor.y * 0.34 + 0.10).clamp(0.0, 1.0),
+        (skinColor.z * 0.30 + 0.08).clamp(0.0, 1.0),
+        1.0,
+      )
+      ..sheenRoughness = .74
       ..emissiveFactor = vm.Vector4(0, 0, 0, 1);
 
     final hairColor = vrAvatarLinearArgb(_appearance.hairColorArgb);
     _materials[VrAvatarSurface.hair]!
       ..baseColorFactor = hairColor
-      ..metallicFactor = .04
-      ..roughnessFactor = .48
+      ..metallicFactor = .06
+      ..roughnessFactor = .38
+      ..clearcoat = .28
+      ..clearcoatRoughness = .42
       ..emissiveFactor = vm.Vector4(0, 0, 0, 1);
 
     final irisColor = vrAvatarLinearArgb(_appearance.eyeColorArgb);
     _materials[VrAvatarSurface.iris]!
       ..baseColorFactor = irisColor
       ..metallicFactor = .05
-      ..roughnessFactor = .14
+      ..roughnessFactor = .10
+      ..clearcoat = .85
+      ..clearcoatRoughness = .08
       ..emissiveFactor = vm.Vector4(
         irisColor.x * .06,
         irisColor.y * .06,

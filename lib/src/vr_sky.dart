@@ -96,14 +96,49 @@ abstract final class VrSky {
     sunColor: vm.Vector3.zero(),
   );
 
-  /// Shows [sky] behind the scene and lights the scene with it.
-  ///
-  /// The bake is one 64 px cube on entry (Riviera's budget); [refresh]
-  /// `interval` re-bakes for a moving sun. [intensity] scales the IBL.
-  static void applyGradient(
+  /// Analytic Rayleigh + Mie physical daytime atmosphere (requires GPU resources).
+  /// Falls back cleanly to [day] when running headless/without a GPU context.
+  static ShaderSkySource physicalDay({vm.Vector3? sunDirection}) {
+    final dir = (sunDirection ?? vm.Vector3(0.45, 0.68, -0.38)).normalized();
+    if (!Scene.isReadyToRender) return day(sunDirection: dir);
+    return PhysicalSkySource(
+      sunDirection: dir,
+      sunAngularRadius: 0.022,
+      rayleighCoefficient: 2.15,
+      rayleighColor: vm.Vector3(0.24, 0.44, 0.72),
+      mieCoefficient: 0.006,
+      mieEccentricity: 0.82,
+      mieColor: vm.Vector3(0.85, 0.80, 0.72),
+      turbidity: 8.5,
+      groundColor: vm.Vector3(0.14, 0.14, 0.12),
+      energy: 1.15,
+    );
+  }
+
+  /// Analytic Rayleigh + Mie golden-hour atmosphere with rich warm Mie halo.
+  static ShaderSkySource physicalGoldenHour({vm.Vector3? sunDirection}) {
+    final dir = (sunDirection ?? vm.Vector3(0.65, 0.24, -0.48)).normalized();
+    if (!Scene.isReadyToRender) return dusk(sunDirection: dir);
+    return PhysicalSkySource(
+      sunDirection: dir,
+      sunAngularRadius: 0.030,
+      rayleighCoefficient: 2.4,
+      rayleighColor: vm.Vector3(0.32, 0.34, 0.56),
+      mieCoefficient: 0.012,
+      mieEccentricity: 0.86,
+      mieColor: vm.Vector3(1.0, 0.62, 0.32),
+      turbidity: 14.0,
+      groundColor: vm.Vector3(0.12, 0.09, 0.07),
+      energy: 1.05,
+    );
+  }
+
+  /// Shows any [SkySource] (`PhysicalSkySource` or `GradientSkySource`) behind
+  /// the scene and bakes matching sky IBL into [Scene.skyEnvironment].
+  static void applySky(
     Scene scene,
-    GradientSkySource sky, {
-    double intensity = 0.85,
+    ShaderSkySource sky, {
+    double intensity = 0.90,
     int faceResolution = 64,
     int equirectWidth = 256,
     SkyEnvironmentRefresh refresh = SkyEnvironmentRefresh.manual,
@@ -120,6 +155,28 @@ abstract final class VrSky {
       )
       ..environmentIntensity = intensity;
   }
+
+  /// Shows [sky] behind the scene and lights the scene with it.
+  ///
+  /// The bake is one 64 px cube on entry (Riviera's budget); [refresh]
+  /// `interval` re-bakes for a moving sun. [intensity] scales the IBL.
+  static void applyGradient(
+    Scene scene,
+    GradientSkySource sky, {
+    double intensity = 0.85,
+    int faceResolution = 64,
+    int equirectWidth = 256,
+    SkyEnvironmentRefresh refresh = SkyEnvironmentRefresh.manual,
+    Duration interval = const Duration(seconds: 2),
+  }) => applySky(
+    scene,
+    sky,
+    intensity: intensity,
+    faceResolution: faceResolution,
+    equirectWidth: equirectWidth,
+    refresh: refresh,
+    interval: interval,
+  );
 
   /// A directional light matching [sky]'s sun, so shadows and the baked
   /// lighting agree. The light travels opposite to the sun direction.

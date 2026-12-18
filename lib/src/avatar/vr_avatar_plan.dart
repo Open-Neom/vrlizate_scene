@@ -421,7 +421,205 @@ class _AvatarAuthor {
     _groundContact();
     final robot = species == VrAvatarSpecies.robot;
     final plant = species == VrAvatarSpecies.sprout;
+    final human = species == VrAvatarSpecies.human;
     final mainShape = robot ? box : round;
+
+    if (human) {
+      // Sleek articulated stylized human silhouette (tapered chest/waist,
+      // 2-segment thigh+calf legs, 2-segment upper+forearm, contoured hands).
+      add(
+        'torso',
+        round,
+        body,
+        0,
+        .505,
+        0,
+        .315,
+        .245,
+        .205,
+        motion: VrAvatarMotion.body,
+        pivot: _waistPivot,
+      );
+      add(
+        'waist',
+        round,
+        body,
+        0,
+        .392,
+        -.002,
+        .235,
+        .135,
+        .168,
+        motion: VrAvatarMotion.body,
+        pivot: _waistPivot,
+      );
+      add(
+        'pelvis',
+        round,
+        shade,
+        0,
+        .318,
+        -.004,
+        .268,
+        .118,
+        .188,
+        motion: VrAvatarMotion.body,
+        pivot: _waistPivot,
+      );
+      add(
+        'collar',
+        round,
+        accent,
+        0,
+        .628,
+        .008,
+        .205,
+        .062,
+        .168,
+        motion: VrAvatarMotion.body,
+        pivot: _waistPivot,
+      );
+      add(
+        'chest',
+        round,
+        accent,
+        0,
+        .495,
+        .086,
+        .185,
+        .205,
+        .055,
+        motion: VrAvatarMotion.body,
+        pivot: _waistPivot,
+      );
+      for (final side in [-1.0, 1.0]) {
+        final tag = side < 0 ? 'left' : 'right';
+        final armPivot = vm.Vector3(side * .168, .585, 0);
+        final armMotion = side < 0
+            ? VrAvatarMotion.leftArm
+            : VrAvatarMotion.rightArm;
+        final legPivot = vm.Vector3(side * .086, .295, 0);
+        final legMotion = side < 0
+            ? VrAvatarMotion.leftLeg
+            : VrAvatarMotion.rightLeg;
+
+        // Articulated 2-segment leg (thigh + calf + contoured shoe)
+        add(
+          '${tag}_leg',
+          round,
+          shade,
+          side * .086,
+          .228,
+          .004,
+          .106,
+          .172,
+          .112,
+          motion: legMotion,
+          pivot: legPivot,
+        );
+        add(
+          '${tag}_calf',
+          round,
+          shade,
+          side * .084,
+          .116,
+          -.004,
+          .084,
+          .152,
+          .090,
+          nearOnly: true,
+          motion: legMotion,
+          pivot: legPivot,
+        );
+        add(
+          '${tag}_foot',
+          round,
+          accent,
+          side * .084,
+          .034,
+          .036,
+          .102,
+          .068,
+          .188,
+          motion: legMotion,
+          pivot: legPivot,
+        );
+
+        // Articulated 2-segment arm (shoulder + upper arm + forearm + palm hand)
+        add(
+          '${tag}_shoulder_cap',
+          round,
+          body,
+          side * .168,
+          .580,
+          .002,
+          .102,
+          .094,
+          .104,
+          roll: -side * .24,
+          motion: armMotion,
+          pivot: armPivot,
+        );
+        add(
+          '${tag}_arm',
+          round,
+          body,
+          side * .196,
+          .492,
+          .008,
+          .082,
+          .175,
+          .086,
+          roll: side * .12,
+          pitch: -.04,
+          motion: armMotion,
+          pivot: armPivot,
+        );
+        add(
+          '${tag}_forearm',
+          round,
+          skin,
+          side * .214,
+          .376,
+          .022,
+          .068,
+          .152,
+          .072,
+          roll: side * .06,
+          pitch: -.10,
+          nearOnly: true,
+          motion: armMotion,
+          pivot: armPivot,
+        );
+        add(
+          '${tag}_hand',
+          round,
+          skin,
+          side * .222,
+          .296,
+          .034,
+          .064,
+          .082,
+          .054,
+          motion: armMotion,
+          pivot: armPivot,
+        );
+      }
+      add(
+        'neck',
+        round,
+        skin,
+        0,
+        .668,
+        .002,
+        .106,
+        .102,
+        .108,
+        motion: VrAvatarMotion.body,
+        pivot: _waistPivot,
+      );
+      return;
+    }
 
     // Torso with integrated pelvis and collar transitions so limbs connect.
     add(

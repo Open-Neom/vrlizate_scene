@@ -197,7 +197,7 @@ class VrPeerAvatarStage {
       // - softBox: crisp architectural satin-metal for robot plating & trim
       // - petal: luminous refined finish for crests, foliage & emblems
       final (roughness, metallic) = switch (shape) {
-        VrAvatarShape.round => (0.68, 0.02),
+        VrAvatarShape.round => (0.58, 0.02),
         VrAvatarShape.softBox => (0.34, 0.28),
         VrAvatarShape.petal => (0.28, 0.36),
       };
@@ -205,7 +205,11 @@ class VrPeerAvatarStage {
         ..baseColorFactor = vm.Vector4(1, 1, 1, 1)
         ..vertexColorWeight = sharedMaterialVertexColorWeight
         ..roughnessFactor = roughness
-        ..metallicFactor = metallic;
+        ..metallicFactor = metallic
+        ..sheenColor = shape == VrAvatarShape.round
+            ? vm.Vector4(0.28, 0.24, 0.22, 1.0)
+            : vm.Vector4.zero()
+        ..sheenRoughness = 0.68;
       final mesh = fs.InstancedMesh(
         geometry: VrAvatarGeometryCache.geometry(shape, meshDetail),
         material: material,
@@ -964,11 +968,19 @@ final class _PeerRecord {
     final palette = _surfaceColorsFor(_appearance);
     final isHuman = _appearance.species == VrAvatarSpecies.human;
     final seed = _stableSeed(peerId, _appearance.bodyColorArgb);
-    final skin = isHuman ? _humanSkinTone(seed) : null;
+    final skin = isHuman
+        ? (_appearance.skinToneArgb != VrAvatarAppearance.defaultSkinToneArgb
+              ? vrAvatarLinearArgb(_appearance.skinToneArgb)
+              : _humanSkinTone(seed))
+        : null;
     final skinShade = skin == null
         ? null
         : vm.Vector4(skin.x * 0.80, skin.y * 0.74, skin.z * 0.72, 1.0);
-    final hair = isHuman ? _humanHairTone(seed) : null;
+    final hair = isHuman
+        ? (_appearance.hairColorArgb != VrAvatarAppearance.defaultHairColorArgb
+              ? vrAvatarLinearArgb(_appearance.hairColorArgb)
+              : _humanHairTone(seed))
+        : null;
     final trousers = isHuman ? _humanTrouserTone(seed) : null;
     final shoes = isHuman ? _humanShoeTone(seed) : null;
 

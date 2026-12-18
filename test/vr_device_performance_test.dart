@@ -39,7 +39,7 @@ void main() {
             reason: '$model$suffix',
           );
           expect(profile!.id, 'samsung_galaxy_s25_ultra');
-          expect(profile.initialTier, VrQualityTier.medium);
+          expect(profile.initialTier, VrQualityTier.high);
           expect(profile.displayMaxHz, 120);
         }
       }

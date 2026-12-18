@@ -5,6 +5,7 @@ import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../domain/services/vr_depth_color_palette.dart';
+import 'vr_sculpted_geometry.dart';
 import 'vr_spatial_tracking.dart';
 
 /// Holographic 3D hands anchored relative to the viewer.
@@ -25,7 +26,7 @@ class SimulatedHandVisuals {
     Mesh Function(vm.Vector3 size, PhysicallyBasedMaterial material)?
     meshBuilder,
   }) {
-    final createMesh = meshBuilder ?? _boxMesh;
+    final customMesh = meshBuilder;
     for (var side = 0; side < 2; side++) {
       final sideName = side == 0 ? 'r' : 'l';
       final handMat = PhysicallyBasedMaterial()
@@ -34,26 +35,53 @@ class SimulatedHandVisuals {
           glowColor.r,
           glowColor.g,
           glowColor.b,
-          0.66,
+          0.72,
         )
         ..emissiveFactor = vm.Vector4(
-          glowColor.r * 0.75,
-          glowColor.g * 0.75,
-          glowColor.b * 0.75,
+          glowColor.r * 0.62,
+          glowColor.g * 0.62,
+          glowColor.b * 0.62,
           1,
         )
-        ..roughnessFactor = 0.22;
+        ..roughnessFactor = 0.24
+        ..clearcoat = 0.55
+        ..clearcoatRoughness = 0.16
+        ..sheenColor = vm.Vector4(glowColor.r, glowColor.g, glowColor.b, 1.0)
+        ..sheenRoughness = 0.50;
       final tipMat = PhysicallyBasedMaterial()
         ..alphaMode = AlphaMode.blend
-        ..baseColorFactor = vm.Vector4(1, 1, 1, 0.80)
+        ..baseColorFactor = vm.Vector4(1, 1, 1, 0.85)
         ..emissiveFactor = vm.Vector4(glowColor.r, glowColor.g, glowColor.b, 1)
-        ..roughnessFactor = 0;
+        ..roughnessFactor = 0.08
+        ..clearcoat = 0.80;
       _handMaterials.add(handMat);
       _tipMaterials.add(tipMat);
 
-      final palmMesh = createMesh(vm.Vector3(0.052, 0.014, 0.052), handMat);
-      final fingerMesh = createMesh(vm.Vector3(0.010, 0.010, 0.030), handMat);
-      final tipMesh = createMesh(vm.Vector3(0.019, 0.019, 0.019), tipMat);
+      final palmMesh = customMesh != null
+          ? customMesh(vm.Vector3(0.056, 0.015, 0.056), handMat)
+          : Mesh(
+              VrSculptedGeometry.beveledBox(
+                vm.Vector3(0.056, 0.015, 0.056),
+                cornerRadius: 0.011,
+                bevelZ: 0.005,
+                cornerSegments: 4,
+              ),
+              handMat,
+            );
+      final fingerMesh = customMesh != null
+          ? customMesh(vm.Vector3(0.010, 0.010, 0.032), handMat)
+          : Mesh(
+              VrSculptedGeometry.beveledBox(
+                vm.Vector3(0.010, 0.010, 0.032),
+                cornerRadius: 0.0048,
+                bevelZ: 0.0048,
+                cornerSegments: 4,
+              ),
+              handMat,
+            );
+      final tipMesh = customMesh != null
+          ? customMesh(vm.Vector3(0.019, 0.019, 0.019), tipMat)
+          : Mesh(SphereGeometry(radius: 0.0095), tipMat);
 
       _add('holo_palm_$sideName', palmMesh);
       for (var finger = 0; finger < 5; finger++) {
@@ -79,9 +107,6 @@ class SimulatedHandVisuals {
   final List<vm.Vector3?> _smoothedRelBySide = <vm.Vector3?>[null, null];
   final vm.Vector3 _handCenter = vm.Vector3.zero();
   final vm.Vector3 _position = vm.Vector3.zero();
-
-  static Mesh _boxMesh(vm.Vector3 size, PhysicallyBasedMaterial material) =>
-      Mesh(CuboidGeometry(size), material);
 
   static const _fingerOffsets = [
     (-0.028, 0.004, -0.032),

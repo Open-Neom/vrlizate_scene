@@ -24,8 +24,10 @@ void main() {
       VrLook.standard.applyTo(s, VrQualityPreset.low); // bloomEnabled: false
       expect(s.bloomEnabled, isFalse);
 
-      VrLook.standard.applyTo(s, VrQualityPreset.high);
+      VrLook.standard.applyTo(s, VrQualityPreset.medium);
       expect(s.bloomEnabled, isFalse);
+      VrLook.standard.applyTo(s, VrQualityPreset.high);
+      expect(s.bloomEnabled, isTrue);
       VrLook.standard.applyTo(s, VrQualityPreset.ultra);
       expect(s.bloomEnabled, isTrue);
     });
