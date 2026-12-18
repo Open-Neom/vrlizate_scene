@@ -322,6 +322,10 @@ class _VrMixedRealityHandsAndPaintOverlayState
     return point != null && _rightPinchDispatcher.hasInteractiveWidgetAt(point, viewId: _viewId);
   }
 
+  bool get _hasOptical21Landmarks =>
+      (widget.trackedHands?.left?.has21Landmarks ?? false) ||
+      (widget.trackedHands?.right?.has21Landmarks ?? false);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -332,7 +336,7 @@ class _VrMixedRealityHandsAndPaintOverlayState
     _laser = laser;
     laser?.cameraProjection = widget.cameraProjection;
     laser?.hitWidget = _hitWidget;
-    laser?.handOverlayActive = true;
+    laser?.handOverlayActive = _hasOptical21Landmarks;
   }
 
   void _detachLaser() {
@@ -365,6 +369,7 @@ class _VrMixedRealityHandsAndPaintOverlayState
   void didUpdateWidget(covariant VrMixedRealityHandsAndPaintOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     _laser?.cameraProjection = widget.cameraProjection;
+    _laser?.handOverlayActive = _hasOptical21Landmarks;
     if (oldWidget.trackedHands != widget.trackedHands ||
         oldWidget.cameraProjection != widget.cameraProjection ||
         oldWidget.stereoSplit != widget.stereoSplit ||

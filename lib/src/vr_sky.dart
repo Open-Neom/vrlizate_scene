@@ -103,15 +103,15 @@ abstract final class VrSky {
     if (!Scene.isReadyToRender) return day(sunDirection: dir);
     return PhysicalSkySource(
       sunDirection: dir,
-      sunAngularRadius: 0.022,
-      rayleighCoefficient: 2.15,
-      rayleighColor: vm.Vector3(0.24, 0.44, 0.72),
-      mieCoefficient: 0.006,
-      mieEccentricity: 0.82,
-      mieColor: vm.Vector3(0.85, 0.80, 0.72),
-      turbidity: 8.5,
-      groundColor: vm.Vector3(0.14, 0.14, 0.12),
-      energy: 1.15,
+      sunAngularRadius: 0.020,
+      rayleighCoefficient: 1.85,
+      rayleighColor: vm.Vector3(0.18, 0.42, 0.82),
+      mieCoefficient: 0.0028,
+      mieEccentricity: 0.78,
+      mieColor: vm.Vector3(0.86, 0.82, 0.76),
+      turbidity: 3.2,
+      groundColor: vm.Vector3(0.24, 0.27, 0.32),
+      energy: 0.36,
     );
   }
 
@@ -121,15 +121,15 @@ abstract final class VrSky {
     if (!Scene.isReadyToRender) return dusk(sunDirection: dir);
     return PhysicalSkySource(
       sunDirection: dir,
-      sunAngularRadius: 0.030,
-      rayleighCoefficient: 2.4,
-      rayleighColor: vm.Vector3(0.32, 0.34, 0.56),
-      mieCoefficient: 0.012,
-      mieEccentricity: 0.86,
-      mieColor: vm.Vector3(1.0, 0.62, 0.32),
-      turbidity: 14.0,
-      groundColor: vm.Vector3(0.12, 0.09, 0.07),
-      energy: 1.05,
+      sunAngularRadius: 0.026,
+      rayleighCoefficient: 2.0,
+      rayleighColor: vm.Vector3(0.28, 0.32, 0.58),
+      mieCoefficient: 0.0055,
+      mieEccentricity: 0.82,
+      mieColor: vm.Vector3(1.0, 0.60, 0.30),
+      turbidity: 5.5,
+      groundColor: vm.Vector3(0.18, 0.14, 0.12),
+      energy: 0.40,
     );
   }
 

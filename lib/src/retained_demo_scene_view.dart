@@ -19,11 +19,13 @@ class RetainedDemoSceneView extends StatefulWidget {
     required this.engine,
     required this.onPrimary,
     this.onTempleTap,
+    this.showGamepadLaserBeam = true,
   });
 
   final VREngine engine;
   final VoidCallback onPrimary;
   final VoidCallback? onTempleTap;
+  final bool showGamepadLaserBeam;
 
   @override
   State<RetainedDemoSceneView> createState() => _RetainedDemoSceneViewState();
@@ -113,6 +115,7 @@ class _RetainedDemoSceneViewState extends State<RetainedDemoSceneView>
           ambientOcclusion: true,
         ),
         enableHandTracking: false,
+        showGamepadLaserBeam: widget.showGamepadLaserBeam,
         // Source game rules own their dwell/selection, while the GPU view owns
         // system HOME and publishes the same ray before input dispatch.
         gazeEnabled: false,
