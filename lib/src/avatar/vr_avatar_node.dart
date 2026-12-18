@@ -57,6 +57,8 @@ class VrAvatarNode {
   VrAvatarAppearance _appearance;
   VrAvatarDetail _detail;
   VrAvatarPose? _pose;
+  double _voiceLevel = 0.0;
+  bool _isSpeaking = false;
   late VrAvatarPlan _plan;
   double _time = 0;
   bool _disposed = false;
@@ -73,14 +75,22 @@ class VrAvatarNode {
   /// once; this is not a measured hardware draw-call count.
   int get batchCount => _batches.length;
 
-  /// Applies an explicit procedural [pose] (sit, walk, wave, head look, blink)
-  /// layered with or replacing idle motion.
+  /// Applies an explicit procedural [pose] (sit, walk, wave, head look, blink,
+  /// smile, jawOpen lip-sync) layered with or replacing idle motion.
   void setPose(VrAvatarPose? pose) {
     if (_disposed) return;
     _pose = pose;
     if (root.visible && _detail != VrAvatarDetail.far) {
       _applyMotion(_time);
     }
+  }
+
+  /// Drives real-time voice lip-sync (`jawOpen` + subtle brow emphasis) for
+  /// proximity voice or TTS without needing to build a full [VrAvatarPose].
+  void setSpeaking({double voiceLevel = 0.0, bool isSpeaking = false}) {
+    if (_disposed) return;
+    _voiceLevel = voiceLevel.clamp(0.0, 1.0);
+    _isSpeaking = isSpeaking || _voiceLevel > 0.02;
   }
 
   void updateAppearance(VrAvatarAppearance appearance) {
@@ -91,11 +101,18 @@ class VrAvatarNode {
     final shapeChanged =
         appearance.species != previous.species ||
         appearance.pattern != previous.pattern ||
-        appearance.cosmeticId != previous.cosmeticId;
+        appearance.cosmeticId != previous.cosmeticId ||
+        appearance.hairStyle != previous.hairStyle ||
+        appearance.facialHair != previous.facialHair ||
+        appearance.eyewear != previous.eyewear;
     final proportionsChanged =
         appearance.heightMeters != previous.heightMeters ||
         appearance.headScale != previous.headScale ||
-        appearance.featureScale != previous.featureScale;
+        appearance.featureScale != previous.featureScale ||
+        appearance.faceShape != previous.faceShape ||
+        appearance.jawWidth != previous.jawWidth ||
+        appearance.noseScale != previous.noseScale ||
+        appearance.browTilt != previous.browTilt;
     if (!shapeChanged && !proportionsChanged) return;
     _plan = VrAvatarPlan.build(appearance);
     if (shapeChanged) {
@@ -172,11 +189,21 @@ class VrAvatarNode {
   }
 
   void _applyMotion(double t) {
+    final effectivePose = (animateIdle || _isSpeaking || _voiceLevel > 0.01)
+        ? VrAvatarVoiceLipSync.evaluate(
+            timeSeconds: t,
+            expression: _appearance.expression,
+            voiceLevel: _voiceLevel,
+            isSpeaking: _isSpeaking,
+            seed: _appearance.hashCode,
+            basePose: _pose ?? VrAvatarPose.neutral,
+          )
+        : _pose;
     _motionFrame.prepare(
       time: t,
       heightMeters: _appearance.heightMeters,
       animateIdle: animateIdle,
-      pose: _pose,
+      pose: effectivePose,
     );
     for (final batch in _batches.values) {
       final parts = batch.parts;
@@ -237,6 +264,7 @@ class VrAvatarNode {
             ..shadowCastingMode =
                 surface == VrAvatarSurface.ink ||
                     surface == VrAvatarSurface.pearl ||
+                    surface == VrAvatarSurface.iris ||
                     surface == VrAvatarSurface.shadow
                 ? fs.ShadowCastingMode.off
                 : fs.ShadowCastingMode.on
@@ -331,6 +359,33 @@ class VrAvatarNode {
       ..roughnessFactor = 1.0
       ..emissiveFactor = vm.Vector4(0, 0, 0, 1)
       ..depthLayer = 3;
+
+    // Distinct facial skin, hair, and glossy iris surfaces for human personality.
+    final skinColor = vrAvatarLinearArgb(_appearance.skinToneArgb);
+    _materials[VrAvatarSurface.skin]!
+      ..baseColorFactor = skinColor
+      ..metallicFactor = 0
+      ..roughnessFactor = .64
+      ..emissiveFactor = vm.Vector4(0, 0, 0, 1);
+
+    final hairColor = vrAvatarLinearArgb(_appearance.hairColorArgb);
+    _materials[VrAvatarSurface.hair]!
+      ..baseColorFactor = hairColor
+      ..metallicFactor = .04
+      ..roughnessFactor = .48
+      ..emissiveFactor = vm.Vector4(0, 0, 0, 1);
+
+    final irisColor = vrAvatarLinearArgb(_appearance.eyeColorArgb);
+    _materials[VrAvatarSurface.iris]!
+      ..baseColorFactor = irisColor
+      ..metallicFactor = .05
+      ..roughnessFactor = .14
+      ..emissiveFactor = vm.Vector4(
+        irisColor.x * .06,
+        irisColor.y * .06,
+        irisColor.z * .06,
+        1,
+      );
   }
 }
 

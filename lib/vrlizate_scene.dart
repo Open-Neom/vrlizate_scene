@@ -29,6 +29,7 @@ export 'domain/services/vr_spatial_surface_snap.dart';
 export 'domain/services/vr_spatial_window_manager.dart';
 export 'domain/services/vr_synthetic_lidar_scanner.dart';
 export 'src/avatar/vr_avatar_node.dart';
+export 'src/avatar/vr_parametric_head_mesh.dart';
 export 'src/avatar/vr_peer_avatar_stage.dart';
 export 'src/animation/vr_actor_animation.dart';
 export 'src/animation/vr_exploded_scene_rig.dart';

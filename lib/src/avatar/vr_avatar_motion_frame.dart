@@ -30,6 +30,14 @@ final class VrAvatarMotionFrame {
   late double _leftFootLift;
   late double _rightFootLift;
   late double _eyeScaleY;
+  late double _eyeLookX;
+  late double _eyeLookY;
+  late double _smile;
+  late double _jawOpen;
+  late double _frown;
+  late double _sad;
+  late double _browRaise;
+  late double _heightMeters;
   late double _leftFeat;
   late double _rightFeat;
   late double _crownSway;
@@ -104,6 +112,14 @@ final class VrAvatarMotionFrame {
     _eyeScaleY = overrideEyeScaleY == null
         ? poseEye
         : math.min(poseEye, overrideEyeScaleY.clamp(0.08, 1.0));
+    _eyeLookX = (pose?.eyeLookX ?? 0.0).clamp(-1.0, 1.0);
+    _eyeLookY = (pose?.eyeLookY ?? 0.0).clamp(-1.0, 1.0);
+    _smile = (pose?.smile ?? 0.0).clamp(0.0, 1.0);
+    _jawOpen = (pose?.jawOpen ?? 0.0).clamp(0.0, 1.0);
+    _frown = (pose?.frown ?? 0.0).clamp(0.0, 1.0);
+    _sad = (pose?.sad ?? 0.0).clamp(0.0, 1.0);
+    _browRaise = (pose?.browRaise ?? 0.0).clamp(-1.0, 1.0);
+    _heightMeters = heightMeters;
     _leftFeat = math.sin(time * 3.2) * .065 * idleScale;
     _rightFeat = math.sin(time * 3.2 + .9) * .065 * idleScale;
     _crownSway = math.sin(time * 2.6) * .055 * idleScale;
@@ -144,11 +160,54 @@ final class VrAvatarMotionFrame {
           ..rotateX(_headPitch)
           ..rotateZ(_headRoll)
           ..translateByDouble(-p.x, -p.y, -p.z, 1);
-        if (_eyeScaleY < 0.999 && part.id.startsWith('eye_')) {
-          delta
-            ..translateByDouble(p.x, p.y, p.z, 1)
-            ..scaleByDouble(1.0, _eyeScaleY, 1.0, 1.0)
-            ..translateByDouble(-p.x, -p.y, -p.z, 1);
+        final id = part.id;
+        if (id.startsWith('eye_')) {
+          final isSclera = id.startsWith('eye_sclera_');
+          if (!isSclera && (_eyeLookX.abs() > 1e-4 || _eyeLookY.abs() > 1e-4)) {
+            final shiftX = _eyeLookX * 0.008 * _heightMeters;
+            final shiftY = _eyeLookY * 0.005 * _heightMeters;
+            delta.translateByDouble(shiftX, shiftY, 0.0, 1.0);
+          }
+          if (_eyeScaleY < 0.999) {
+            delta
+              ..translateByDouble(p.x, p.y, p.z, 1)
+              ..scaleByDouble(1.0, _eyeScaleY, 1.0, 1.0)
+              ..translateByDouble(-p.x, -p.y, -p.z, 1);
+          }
+        } else if (id.startsWith('brow_')) {
+          final side = id.endsWith('-1.0') ? -1.0 : 1.0;
+          final lift =
+              (_browRaise * 0.009 - _frown * 0.006 + _sad * 0.004) *
+              _heightMeters;
+          final tilt = side * (_frown * 0.24 - _sad * 0.22);
+          if (lift.abs() > 1e-5 || tilt.abs() > 1e-5) {
+            final c = part.transform.getTranslation();
+            delta
+              ..translateByDouble(c.x, c.y + lift, c.z, 1)
+              ..rotateZ(tilt)
+              ..translateByDouble(-c.x, -c.y, -c.z, 1);
+          }
+        } else if (id == 'smile_left' || id == 'smile_right') {
+          final side = id == 'smile_left' ? -1.0 : 1.0;
+          final moodLift = (_smile * 0.007 - _frown * 0.005 - _sad * 0.007) * _heightMeters;
+          final moodRoll = side * (_smile * 0.22 - _frown * 0.18 - _sad * 0.26);
+          if (moodLift.abs() > 1e-5 || moodRoll.abs() > 1e-5) {
+            final c = part.transform.getTranslation();
+            delta
+              ..translateByDouble(c.x, c.y + moodLift, c.z, 1)
+              ..rotateZ(moodRoll)
+              ..translateByDouble(-c.x, -c.y, -c.z, 1);
+          }
+        } else if (id == 'mouth_lower') {
+          if (_jawOpen > 1e-4) {
+            final c = part.transform.getTranslation();
+            final drop = -_jawOpen * 0.015 * _heightMeters;
+            final openScaleY = 1.0 + _jawOpen * 2.6;
+            delta
+              ..translateByDouble(c.x, c.y + drop, c.z, 1)
+              ..scaleByDouble(1.0 + _jawOpen * 0.25, openScaleY, 1.0, 1.0)
+              ..translateByDouble(-c.x, -c.y, -c.z, 1);
+          }
         }
       case VrAvatarMotion.leftArm:
         delta

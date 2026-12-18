@@ -1067,7 +1067,10 @@ final class _PeerRecord {
     if (id.startsWith('ear_inner_')) {
       return skinShade;
     }
-    if (id == 'hair_cap' || id == 'hair_fringe' || id.startsWith('brow_')) {
+    if (id.startsWith('hair_') ||
+        id.startsWith('brow_') ||
+        id.startsWith('beard_') ||
+        part.surface == VrAvatarSurface.hair) {
       return hair;
     }
     if (id == 'pelvis' ||
@@ -1099,6 +1102,9 @@ final class _PeerRecord {
       VrAvatarSurface.ink: vm.Vector4(.012, .020, .034, 1),
       VrAvatarSurface.pearl: vm.Vector4(.93, .95, .93, 1),
       VrAvatarSurface.shadow: vm.Vector4(.018, .028, .034, 1),
+      VrAvatarSurface.skin: vrAvatarLinearArgb(appearance.skinToneArgb),
+      VrAvatarSurface.hair: vrAvatarLinearArgb(appearance.hairColorArgb),
+      VrAvatarSurface.iris: vrAvatarLinearArgb(appearance.eyeColorArgb),
     };
   }
 }

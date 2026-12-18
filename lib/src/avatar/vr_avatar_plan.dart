@@ -5,7 +5,7 @@ import 'package:vrlizate_avatar/vrlizate_avatar.dart';
 
 import 'vr_avatar_geometry.dart';
 
-enum VrAvatarSurface { body, shade, accent, ink, pearl, shadow }
+enum VrAvatarSurface { body, shade, accent, ink, pearl, shadow, skin, hair, iris }
 
 /// Localized idle-animation role evaluated in place on retained instance slots.
 enum VrAvatarMotion {
@@ -86,6 +86,9 @@ class _AvatarAuthor {
   static const ink = VrAvatarSurface.ink;
   static const pearl = VrAvatarSurface.pearl;
   static const shadow = VrAvatarSurface.shadow;
+  static const skin = VrAvatarSurface.skin;
+  static const hair = VrAvatarSurface.hair;
+  static const iris = VrAvatarSurface.iris;
 
   static final _waistPivot = vm.Vector3(0, .31, 0);
 
@@ -590,7 +593,7 @@ class _AvatarAuthor {
         add(
           '${tag}_hand',
           round,
-          accent,
+          species == VrAvatarSpecies.human ? skin : accent,
           side * .234,
           .318,
           .024,
@@ -633,7 +636,7 @@ class _AvatarAuthor {
     add(
       'neck',
       round,
-      body,
+      species == VrAvatarSpecies.human ? skin : body,
       0,
       .67,
       0,
@@ -646,54 +649,48 @@ class _AvatarAuthor {
   }
 
   void _human() {
-    add('head', round, body, 0, .80, .005, .36, .36, .315, head: true);
+    final jaw = appearance.jawWidth.clamp(0.75, 1.25);
+    final noseScale = appearance.noseScale.clamp(0.75, 1.30);
+    final (headW, headH, headD) = switch (appearance.faceShape) {
+      VrAvatarFaceShape.balanced => (.36, .36, .315),
+      VrAvatarFaceShape.oval => (.335, .385, .310),
+      VrAvatarFaceShape.angular => (.372, .358, .318),
+      VrAvatarFaceShape.round => (.390, .344, .326),
+      VrAvatarFaceShape.heart => (.368, .366, .312),
+    };
     add(
-      'hair_cap',
+      'head',
       round,
-      ink,
+      skin,
       0,
-      .905,
-      -.012,
-      .375,
-      .18,
-      .335,
-      pitch: -.08,
+      .80,
+      .005,
+      headW * (0.85 + 0.15 * jaw),
+      headH,
+      headD,
       head: true,
     );
-    add(
-      'hair_fringe',
-      petal,
-      ink,
-      .015,
-      .915,
-      .122,
-      .26,
-      .085,
-      .12,
-      pitch: .36,
-      roll: -.12,
-      head: true,
-      nearOnly: true,
-    );
+    _humanHair();
+    _humanFacialHair();
     for (final side in [-1.0, 1.0]) {
       add(
         'brow_$side',
         box,
-        ink,
+        hair,
         side * .085,
-        .852,
+        .854,
         .152,
-        .054,
-        .015,
-        .02,
-        roll: -side * .08,
+        .058,
+        .016,
+        .020,
+        roll: -side * (.08 - appearance.browTilt * .22),
         head: true,
         nearOnly: true,
       );
       add(
         'ear_$side',
         round,
-        accent,
+        skin,
         side * (.174 + .012 * f),
         .795,
         0,
@@ -716,7 +713,419 @@ class _AvatarAuthor {
         nearOnly: true,
       );
     }
-    add('nose', round, accent, 0, .782, .165, .054, .064, .056, head: true);
+    add(
+      'nose',
+      round,
+      skin,
+      0,
+      .782,
+      .165,
+      .050 * noseScale,
+      .062 * noseScale,
+      .054 * noseScale,
+      head: true,
+    );
+  }
+
+  void _humanHair() {
+    switch (appearance.hairStyle) {
+      case VrAvatarHairStyle.classic:
+        add(
+          'hair_cap',
+          round,
+          hair,
+          0,
+          .905,
+          -.012,
+          .375,
+          .18,
+          .335,
+          pitch: -.08,
+          head: true,
+        );
+        add(
+          'hair_fringe',
+          petal,
+          hair,
+          .015,
+          .915,
+          .122,
+          .26,
+          .085,
+          .12,
+          pitch: .36,
+          roll: -.12,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarHairStyle.shortFade:
+        add(
+          'hair_cap',
+          round,
+          hair,
+          0,
+          .922,
+          -.008,
+          .340,
+          .135,
+          .310,
+          pitch: -.05,
+          head: true,
+        );
+        add(
+          'hair_top_fade',
+          box,
+          hair,
+          0,
+          .958,
+          .018,
+          .240,
+          .078,
+          .225,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarHairStyle.curly:
+        add(
+          'hair_cap',
+          round,
+          hair,
+          0,
+          .912,
+          -.010,
+          .385,
+          .195,
+          .345,
+          head: true,
+        );
+        for (final side in [-1.0, 1.0]) {
+          add(
+            'hair_curl_$side',
+            round,
+            hair,
+            side * .135,
+            .935,
+            .055,
+            .155,
+            .135,
+            .150,
+            head: true,
+            nearOnly: true,
+          );
+        }
+        add(
+          'hair_curl_front',
+          round,
+          hair,
+          0,
+          .952,
+          .088,
+          .165,
+          .120,
+          .140,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarHairStyle.ponytail:
+        add(
+          'hair_cap',
+          round,
+          hair,
+          0,
+          .908,
+          -.010,
+          .370,
+          .175,
+          .335,
+          pitch: -.06,
+          head: true,
+        );
+        add(
+          'hair_ponytail',
+          petal,
+          hair,
+          0,
+          .810,
+          -.215,
+          .150,
+          .310,
+          .140,
+          pitch: .48,
+          head: true,
+          motion: VrAvatarMotion.crownFeature,
+          pivot: vm.Vector3(0, .89, -.15),
+        );
+      case VrAvatarHairStyle.longWave:
+        add(
+          'hair_cap',
+          round,
+          hair,
+          0,
+          .905,
+          -.015,
+          .392,
+          .195,
+          .352,
+          head: true,
+        );
+        for (final side in [-1.0, 1.0]) {
+          add(
+            'hair_wave_$side',
+            petal,
+            hair,
+            side * .175,
+            .745,
+            -.035,
+            .135,
+            .340,
+            .170,
+            roll: -side * .12,
+            head: true,
+            nearOnly: true,
+          );
+        }
+        add(
+          'hair_wave_back',
+          round,
+          hair,
+          0,
+          .745,
+          -.145,
+          .330,
+          .320,
+          .130,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarHairStyle.mohawk:
+        add(
+          'hair_cap',
+          petal,
+          hair,
+          0,
+          .965,
+          .012,
+          .095,
+          .220,
+          .315,
+          pitch: .10,
+          head: true,
+        );
+        add(
+          'hair_mohawk_crest',
+          petal,
+          hair,
+          0,
+          .985,
+          -.065,
+          .082,
+          .185,
+          .220,
+          pitch: -.32,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarHairStyle.bob:
+        add(
+          'hair_cap',
+          round,
+          hair,
+          0,
+          .900,
+          -.012,
+          .395,
+          .195,
+          .355,
+          head: true,
+        );
+        for (final side in [-1.0, 1.0]) {
+          add(
+            'hair_bob_$side',
+            round,
+            hair,
+            side * .175,
+            .795,
+            -.018,
+            .112,
+            .215,
+            .210,
+            head: true,
+            nearOnly: true,
+          );
+        }
+      case VrAvatarHairStyle.afro:
+        add(
+          'hair_cap',
+          round,
+          hair,
+          0,
+          .915,
+          -.025,
+          .465,
+          .335,
+          .430,
+          head: true,
+        );
+      case VrAvatarHairStyle.bald:
+        // Subtle crown shine keeps head contour clean without hair volume
+        add(
+          'hair_cap',
+          round,
+          skin,
+          0,
+          .925,
+          -.005,
+          .28,
+          .06,
+          .24,
+          head: true,
+          nearOnly: true,
+        );
+    }
+  }
+
+  void _humanFacialHair() {
+    switch (appearance.facialHair) {
+      case VrAvatarFacialHair.none:
+        return;
+      case VrAvatarFacialHair.stubble:
+        add(
+          'beard_stubble',
+          round,
+          hair,
+          0,
+          .706,
+          .118,
+          .225,
+          .082,
+          .125,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarFacialHair.goatee:
+        add(
+          'beard_goatee',
+          round,
+          hair,
+          0,
+          .694,
+          .138,
+          .112,
+          .082,
+          .088,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarFacialHair.fullBeard:
+        add(
+          'beard_full',
+          round,
+          hair,
+          0,
+          .702,
+          .112,
+          .275,
+          .135,
+          .155,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarFacialHair.mustache:
+        add(
+          'beard_mustache',
+          box,
+          hair,
+          0,
+          .748,
+          .160,
+          .118,
+          .022,
+          .028,
+          head: true,
+          nearOnly: true,
+        );
+    }
+  }
+
+  void _eyewear() {
+    if (appearance.eyewear == VrAvatarEyewear.none ||
+        species == VrAvatarSpecies.orb) {
+      return;
+    }
+    switch (appearance.eyewear) {
+      case VrAvatarEyewear.none:
+        return;
+      case VrAvatarEyewear.roundGlasses:
+        for (final side in [-1.0, 1.0]) {
+          add(
+            'glasses_lens_$side',
+            round,
+            ink,
+            side * .088,
+            .816,
+            .178,
+            .086,
+            .076,
+            .014,
+            head: true,
+            nearOnly: true,
+          );
+        }
+        add(
+          'glasses_bridge',
+          box,
+          ink,
+          0,
+          .820,
+          .182,
+          .064,
+          .012,
+          .014,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarEyewear.visorShades:
+        add(
+          'shades_visor',
+          box,
+          ink,
+          0,
+          .818,
+          .178,
+          .265,
+          .072,
+          .032,
+          head: true,
+          nearOnly: true,
+        );
+      case VrAvatarEyewear.cyberGoggles:
+        add(
+          'goggles_frame',
+          box,
+          ink,
+          0,
+          .820,
+          .176,
+          .282,
+          .086,
+          .042,
+          head: true,
+          nearOnly: true,
+        );
+        add(
+          'goggles_strip',
+          box,
+          accent,
+          0,
+          .820,
+          .196,
+          .245,
+          .028,
+          .014,
+          head: true,
+          nearOnly: true,
+        );
+    }
   }
 
   void _robot() {
@@ -1148,17 +1557,46 @@ class _AvatarAuthor {
 
   void _face() {
     final robot = species == VrAvatarSpecies.robot;
+    final human = species == VrAvatarSpecies.human;
     for (final side in [-1.0, 1.0]) {
+      if (human) {
+        add(
+          'eye_sclera_$side',
+          round,
+          pearl,
+          side * .088,
+          .815,
+          .159,
+          .064,
+          .060,
+          .022,
+          head: true,
+          nearOnly: true,
+        );
+        add(
+          'eye_iris_$side',
+          round,
+          iris,
+          side * .088,
+          .815,
+          .165,
+          .046,
+          .050,
+          .024,
+          head: true,
+          nearOnly: true,
+        );
+      }
       add(
         'eye_$side',
         round,
         robot ? accent : ink,
         side * .088,
         .815,
-        .168,
-        .044,
-        robot ? .04 : .056,
-        .028,
+        human ? .171 : .168,
+        human ? .026 : .044,
+        robot ? .04 : (human ? .032 : .056),
+        .024,
         head: true,
       );
       add(
@@ -1202,7 +1640,23 @@ class _AvatarAuthor {
         head: true,
         roll: .16,
       );
+      if (human) {
+        add(
+          'mouth_lower',
+          round,
+          ink,
+          0,
+          .724,
+          .154,
+          .048,
+          .010,
+          .016,
+          head: true,
+          nearOnly: true,
+        );
+      }
     }
+    _eyewear();
   }
 
   void _orb() {
