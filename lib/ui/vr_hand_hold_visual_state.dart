@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:vrlizate/vrlizate.dart'
     show ControllerHand, VrSwimLocomotionUpdate;
 import 'package:vrlizate_mudras/vrlizate_mudras.dart'
@@ -61,6 +62,15 @@ final ValueNotifier<String?> vrActiveGrabbedObjectLabel = ValueNotifier<String?>
 /// **Pinch on Hold** from any scene brings the Giant 3D Menu right to the front.
 VoidCallback? vrOnHandMenuHoldCommit;
 
+/// Short optical click and stationary launcher hold use disjoint durations.
+const Duration vrHandIndexHoldDuration = Duration(milliseconds: 720);
+const Duration vrHandIndexTapMaxDuration = vrHandIndexHoldDuration;
+
+/// Anatomical hand which held a thumb pinch without pointing the index.
+/// A host may map the right hand to Apps and the left hand to Settings.
+void Function(ControllerHand hand, BuildContext sceneContext)?
+    vrOnHandIndexHoldCommit;
+
 /// Global hook registered by the host app's navigation/menu controller so a
 /// **Double Pinch on Hold** performs Back / exits the current experience.
 VoidCallback? vrOnHandBackHoldCommit;
@@ -81,7 +91,7 @@ ValueNotifier<VrMudraFrameState> get vrActiveMudraState =>
     vrSharedMudraEngine.stateNotifier;
 
 /// Global hook registered by the host app so holding the **Abhaya Open Palm**
-/// eMudra toggles/cycles real-world camera Passthrough from any scene.
+/// vMudra toggles/cycles real-world camera Passthrough from any scene.
 VoidCallback? vrOnMudraPassthroughToggle;
 
 /// Global hook registered by the host app so holding **Anjali (Namaste)**

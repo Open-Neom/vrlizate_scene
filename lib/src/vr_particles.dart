@@ -21,18 +21,20 @@ import 'vr_glow.dart';
 /// viewer keeps the effect but not the overdraw.
 abstract final class VrParticles {
   /// Creates and adds an effect only once the GPU is ready, guarded by
-  /// [isCurrent] like the texture loaders. Returns the node or null.
+  /// [isCurrent] like the texture loaders. [parent] groups the effect with
+  /// the scene content that owns its lifetime. Returns the node or null.
   static Future<Node?> attach(
     Scene scene,
     Node Function() build, {
     required bool Function() isCurrent,
+    Node? parent,
     vm.Matrix4? transform,
   }) async {
     await Scene.initializeStaticResources();
     if (!isCurrent() || !Scene.isReadyToRender) return null;
     final node = build();
     if (transform != null) node.localTransform = transform;
-    scene.add(node);
+    (parent ?? scene.root).add(node);
     return node;
   }
 

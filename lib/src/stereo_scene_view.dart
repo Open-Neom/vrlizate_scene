@@ -17,7 +17,10 @@ import 'package:vrlizate/vrlizate.dart'
         InertialTapDetector,
         VrAimHistory,
         VrAimRaySample,
+        VrGamepadButton,
+
         VrGamepadStick,
+        VrHandPosture,
         VrHandSwimLocomotionDetector,
         VrHysteresisPinchDetector,
         VrPinchEvent,
@@ -25,13 +28,14 @@ import 'package:vrlizate/vrlizate.dart'
         VrPinchGestureKind,
         VrPinchTapAndTypeDetector,
         VrSensorCapabilities,
+        VrSpatialInputState,
         VrSwimLocomotionUpdate,
         VrInputArbiter,
         VrInputEvent,
         VrInputSource,
         VrInputType;
 import 'package:vrlizate_mudras/vrlizate_mudras.dart'
-    show VrMudraHandInput, VrMudraSemanticAction;
+    show VrMudraHandInput, VrMudraSemanticAction, VrMudraFrameState;
 import 'package:vrlizate_widgets/vrlizate_widgets.dart'
     show VrButton3D, VrTextLabel;
 
@@ -45,9 +49,11 @@ import 'vr_gpu_resource_gate.dart';
 import 'simulated_hand_visuals.dart';
 import 'stereo_head_rig.dart';
 import 'vr_hand_pinch_grab_controller.dart';
+import 'vr_hand_laser.dart';
 import 'vr_spatial_tracking.dart';
 import 'vr_look.dart';
 import 'vr_world_navigation_scope.dart';
+import 'vr_world_panel_host.dart';
 import 'vr_input_session_scope.dart';
 import 'vr_controller_feedback.dart';
 import 'vr_controller_feedback_visuals.dart';
@@ -67,6 +73,40 @@ import '../ui/vr_hand_hold_visual_state.dart';
 import '../ui/vr_hand_widget_pinch_dispatcher.dart';
 import '../utils/constants/vr_scene_constants.dart';
 import 'openxr/vr_openxr_swapchain_bridge.dart';
+
+/// Menu holds and clicks advance only with a new measurement from this hand.
+/// Fused predictions can change position or relax a pinch while repeating the
+/// contributing cameras' capture time.
+class _HandPinchCaptureClock {
+  static const maxAgeUs = 250000;
+  int? stamp;
+  double lastReceipt = 0;
+  double eventTime = 0;
+  bool waitForOpen = false;
+
+  void cancel({required bool pressed}) {
+    waitForOpen |= pressed;
+  }
+
+  bool isMeasured(int? next, int snapshot) =>
+      next != null &&
+      next >= 0 &&
+      next <= snapshot &&
+      snapshot - next < maxAgeUs &&
+      (stamp == null || next >= stamp!);
+
+  bool hasGap(int next, double now) =>
+      stamp != null && (next - stamp! >= maxAgeUs || now - lastReceipt >= .25);
+
+  void advance(int next, double now) {
+    final previous = stamp;
+    eventTime = previous == null || hasGap(next, now)
+        ? now
+        : eventTime + (next - previous) / Duration.microsecondsPerSecond;
+    stamp = next;
+    lastReceipt = now;
+  }
+}
 
 /// Stereoscopic VR view over a flutter_scene [Scene], driven by the
 /// vrlizate input stack.
@@ -104,6 +144,9 @@ class StereoSceneView extends StatefulWidget {
     this.gazeDwellSeconds = VrSceneConstants.defaultGazeDwellSeconds,
     this.onGazeSelect,
     this.onGazeHoverChanged,
+    this.onControllerSelectMiss,
+    this.showManualReticle = false,
+    this.handLaserFocus,
     this.gazeFilter,
     this.showReticle = true,
     this.showHomeControl = vrSceneDefaultShowHomeControl,
@@ -123,11 +166,13 @@ class StereoSceneView extends StatefulWidget {
     this.arbiter,
     this.openXrBridge,
     this.onInteractionRay,
+    this.onWorldPanelVisibilityChanged,
     this.locomotionEnabled = true,
     this.lookInputEnabled = true,
     this.edgeTurnEnabled = true,
     this.onUnhandledTempleTap,
     this.enablePinchObjectGrab = true,
+    this.fingerSpecificPinches = false,
     this.pinchGrabFilter,
     this.resolvePinchGrabTarget,
     this.customPinchGrabPicker,
@@ -135,7 +180,11 @@ class StereoSceneView extends StatefulWidget {
     this.onHandPinchEvent,
   });
 
-  /// Whether holding an Index–Thumb pinch while aiming at an interactive 3D
+  /// Tools such as PinchType need distinct finger codes. Ordinary scene
+  /// interactions instead treat the four thumb contacts as one button.
+  final bool fingerSpecificPinches;
+
+  /// Whether holding a pinch while aiming at an interactive 3D
   /// object grabs and moves it in 3D (X/Y + live metric depth Z).
   final bool enablePinchObjectGrab;
 
@@ -176,6 +225,10 @@ class StereoSceneView extends StatefulWidget {
   /// Current controller ray (or head gaze), before demo listeners and per tick.
   /// The ray is reused: copy its vectors if retaining it for drag/input logic.
   final void Function(vm.Ray ray)? onInteractionRay;
+
+  /// Suspend host-owned locomotion and forward controller events to the
+  /// scene arbiter while a modal world surface owns input.
+  final ValueChanged<bool>? onWorldPanelVisibilityChanged;
 
   /// Observe accepted virtual motion, for example to constrain walking to a
   /// room or track a traversal. Motion from head tracking is independent.
@@ -278,6 +331,10 @@ class StereoSceneView extends StatefulWidget {
   /// Called when the gazed node changes (null when gaze leaves all nodes).
   final void Function(Node? node)? onGazeHoverChanged;
 
+  /// Observes an exact optical ray hit on a particular node. Other scene
+  /// geometry never needs a Flutter hit test for this indicator.
+  final ({Node target, ValueChanged<bool> onChanged})? handLaserFocus;
+
   /// Optional scene-node filter used by gaze raycasting.
   ///
   /// A world-space modal can restrict gaze to its own controls while open,
@@ -287,6 +344,14 @@ class StereoSceneView extends StatefulWidget {
 
   /// Whether to draw the center reticle with dwell progress.
   final bool showReticle;
+
+  /// Keep the aiming point when a controller disables timed gaze selection.
+  /// This does not enable dwell or change the laser position.
+  final bool showManualReticle;
+
+  /// Default A action in head-aim mode, after panels and scene targets decline.
+  /// A missed laser or hand selection must never invoke this action.
+  final VoidCallback? onControllerSelectMiss;
 
   /// Whether to add the renderer's floating, world-locked HOME button.
   /// Defaults to `false` because holding `B` / Back already prompts returning
@@ -417,13 +482,27 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   VrSceneRigSpatialBridge? _spatialBridge;
   final _spatialEyeCenter = vm.Vector3.zero();
   VrSceneHandPoseBridge? _handBridge;
+  bool _lensWarpActive = false;
+  VrHandLaserController? _handLaser;
+  bool? _pointingRight;
+  bool _handLaserFocused = false;
+  vm.Vector3? _worldLaserStart;
+  VrAimRaySample? _pinchAim;
+  final _handLaserTracker = VrHandLaserTracker();
+  double? _laserPinchStart;
+  bool? _laserPressRight;
+  bool _laserPressLostAim = false;
   bool _beaconHandPointingWasActive = false;
   bool _beaconHandPinchWasDown = false;
   final VrAimHistory _handAimHistory = VrAimHistory(keepSeconds: 0.25);
   final VrHysteresisPinchDetector _handPinchDetector =
-      VrHysteresisPinchDetector(closeStrength: 0.72, openStrength: 0.45);
+      VrHysteresisPinchDetector(closeStrength: VrHandLaserAim.closeStrength, openStrength: VrHandLaserAim.openStrength);
   final VrPinchTapAndTypeDetector _pinchTapAndTypeDetector =
       VrPinchTapAndTypeDetector(closeStrength: 0.72, openStrength: 0.45);
+  // Optional debug output only at interaction edges. No images or positions.
+  static const _tracePinch = kDebugMode && bool.fromEnvironment('VRLIZATE_PINCH_LOG');
+  final _leftPinchClock = _HandPinchCaptureClock();
+  final _rightPinchClock = _HandPinchCaptureClock();
   final VrHandPinchGrabController _pinchGrabController =
       VrHandPinchGrabController();
   final VrHandSwimLocomotionDetector _swimDetector =
@@ -463,9 +542,46 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   final VrZenithRecenterDetector _zenith = VrZenithRecenterDetector();
 
   InertialTapDetector? _tapDetector;
-  VrQualityPreset? _preset;
-  VrQualityPreset? _requestedPreset;
+  VrQualityPreset? _basePreset;
+  VrAdaptiveQuality? _adaptiveQuality;
+  VrQualityPreset? get _preset => _adaptiveQuality?.current;
   VrWorldNavigationScope? _worldNavigation;
+  late var _worldPanel = _createWorldPanel();
+  VrWorldPanelHost _createWorldPanel() => VrWorldPanelHost(
+    scene: view.scene,
+    rig: _rig,
+    lensProfile: () => _lensWarpActive ? _viewerProfile : null,
+    viewerProfile: () => view.fixedFoveation == null ? _viewerProfile : null,
+    onVisibility: (open) {
+      _handLaser?.worldPanelActive = open;
+      view.onWorldPanelVisibilityChanged?.call(open);
+      _leftPinchClock.cancel(pressed: true);
+      _rightPinchClock.cancel(pressed: true);
+      _pinchTapAndTypeDetector.reset();
+      _handPinchDetector.reset();
+      _pinchGrabController.reset();
+      _beaconHandPinchWasDown = false;
+      _laserPressRight = null;
+      _laserPinchStart = null;
+      _pinchAim = null;
+      _handAimHistory.clear();
+      _swimDetector.reset();
+      if (open) {
+        _publishMudraAxes(VrMudraFrameState.idle);
+        if (_swimWasEmitting) {
+          _swimWasEmitting = false;
+          _activeArbiter?.emit(type: VrInputType.navigate, source: VrInputSource.cameraHand,
+              active: false, data: const {'stick': VrGamepadStick.left, 'x': 0.0, 'y': 0.0, 'swimLocomotion': true});
+        }
+      }
+      _input.reset();
+      _worldLaserStart = null;
+      _pointingRight = null;
+      _handLaser?.clear(this);
+      _gazeLifecycle.invalidateTarget();
+    },
+  );
+  Node? _screenTapPanel;
   bool get _systemGazeEnabled =>
       view.showHomeControl && _worldNavigation != null;
   VrButton3D? _worldHomeButton;
@@ -513,6 +629,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
 
   final _qualityPolicy = VrFrameQualityPolicy();
   final _predictiveCuller = VrPredictiveMotionCuller();
+  static const _stableTurnTargets = bool.fromEnvironment(
+    'VRLIZATE_STABLE_TURN_TARGETS',
+  );
   late final _qualityMonitor = VrFrameQualityMonitor(
     policy: _qualityPolicy,
     onPressure: _reduceQuality,
@@ -520,12 +639,24 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   );
   late final vm.Vector3? Function() _readPointerPosition = () =>
       _input.pointerActive ? _pointerPosition : null;
-  late final bool Function() _readGazeSuppressed = () =>
-      _activeArbiter?.isGazeSuppressed ?? false;
+  late final bool Function() _hideManualReticle = () =>
+      !view.showManualReticle && (_activeArbiter?.isGazeSuppressed ?? false);
   bool _lastGazeSuppressed = false;
 
+  void _syncQualityPreference({bool newScene = false}) {
+    final base = _basePreset;
+    if (base == null) return;
+    final preferred = VrGraphicsComfortSettings.instance.resolvePreset(
+      base,
+      isHandheldMono: vrHandheldConsoleMode.value,
+    );
+    final previous = _preset;
+    final quality = _adaptiveQuality ??= VrAdaptiveQuality(preferred);
+    quality.updatePreference(preferred, dynamicScaling: view.dynamicScaling);
+    if (newScene || previous != quality.current) _applyPreset(quality.current);
+  }
+
   void _applyPreset(VrQualityPreset preset) {
-    _preset = preset;
     PbrTextureLibrary.defaultQualityTier = preset.tier;
     _qualityPolicy.reset();
     _qualityMonitor.resetThermalEvidence();
@@ -623,14 +754,10 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     if (!mounted) return;
     _enforceImmersiveLandscape();
     _syncSpatialTracking();
-    final base = _requestedPreset ?? _preset;
-    if (base != null) {
-      final resolved = VrGraphicsComfortSettings.instance.resolvePreset(
-        base,
-        isHandheldMono: vrHandheldConsoleMode.value,
-      );
-      if (resolved != _preset) _applyPreset(resolved);
-    }
+    // Mono timings cannot qualify stereo for recovery or vice versa.
+    _qualityPolicy.reset();
+    _qualityMonitor.resetThermalEvidence();
+    _syncQualityPreference();
     setState(() {});
   }
 
@@ -640,16 +767,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     if (!settings.comfortVignetteEnabled && _comfortVignetteAlpha.value != 0) {
       _comfortVignetteAlpha.value = 0.0;
     }
-    final base = _requestedPreset ?? _preset;
-    if (base != null) {
-      final resolved = settings.resolvePreset(
-        base,
-        isHandheldMono: vrHandheldConsoleMode.value,
-      );
-      if (resolved != _preset) {
-        _applyPreset(resolved);
-      }
-    }
+    _syncQualityPreference();
     _syncSpatialTracking();
     setState(() {});
   }
@@ -659,10 +777,65 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   void _onArbiterEvent(VrInputEvent event) {
     if (!mounted || !_sceneActive) return;
     _input.handleEvent(event);
+    final fallback = view.onControllerSelectMiss;
+    if (fallback != null &&
+        !event.handled &&
+        event.active &&
+        event.type == VrInputType.select &&
+        (event.source == VrInputSource.gamepad ||
+            event.source == VrInputSource.remotePhone) &&
+        !_worldPanel.isOpen &&
+        !_input.pointerActive) {
+      event.consume();
+      fallback();
+    }
   }
+
+  // The hand laser uses the same input state. An idle phone packet must
+  // not borrow that ray, steal the cursor, or move a held controller panel.
+  bool get _controllerPointing =>
+      _input.pointerActive && _input.state.pointerSource != VrInputSource.cameraHand;
 
   void _onSystemInputEvent(VrInputEvent event) {
     if (!mounted || !_sceneActive) return;
+    final panelTakesInput = _worldPanel.isModal || _worldPanel.isGrabbed ||
+        (_worldPanel.isOpen &&
+            (event.type == VrInputType.select || event.type == VrInputType.trigger ||
+                event.type == VrInputType.grip) && _worldPanel.hitTest(_input.ray) != null);
+    if (panelTakesInput && !event.handled) {
+      event.consume();
+      switch (event.type) {
+        case VrInputType.pointerMove:
+          _input.state.handleEvent(event);
+          if (_controllerPointing) {
+            _worldPanel.pointerHover(_input.ray);
+          } else if (event.source != VrInputSource.cameraHand) {
+            _worldPanel.controllerPointerLost();
+          }
+        case VrInputType.select:
+          if (event.active) {
+            _worldPanel.activateRay(_input.ray, pointing: _controllerPointing);
+          }
+        case VrInputType.trigger:
+          final button = event.data?['button'];
+          if (button == null || button == VrGamepadButton.r2 || button == 'r2') {
+            _worldPanel.remoteTrigger(
+              _input.ray, event.active, pointing: _controllerPointing,
+            );
+          }
+        case VrInputType.grip:
+          _worldPanel.remoteGrip(
+            _input.ray, event.active, pointing: _controllerPointing,
+          );
+        case VrInputType.back:
+          _worldPanel.remoteBack(event.active);
+        case VrInputType.navigate:
+          _worldPanel.controllerNavigate(_input.ray, event);
+        default:
+          break;
+      }
+      return;
+    }
     _input.handleSystemEvent(event);
     view.onInteractionRay?.call(_input.ray);
   }
@@ -739,6 +912,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final handLaser = VrHandLaserScope.maybeOf(context);
+    if (!identical(handLaser, _handLaser)) _handLaser?.clear(this);
+    _handLaser = handLaser;
     _syncSpatialTracking();
     _syncQualityMonitoring();
     _updateActiveArbiter();
@@ -781,6 +957,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       _removeWorldHome();
     }
     if (sceneChanged) {
+      _worldPanel.dispose();
+      _worldPanel = _createWorldPanel();
       _hasGeometryRayCache = false;
       _cachedGeometryHit = null;
       _handRig?.dispose();
@@ -811,14 +989,15 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       _updateActiveArbiter();
     }
     if (view.quality != previous.quality) {
-      final requested = VrDevicePerformanceScope.initialPresetOf(
+      _basePreset = VrDevicePerformanceScope.initialPresetOf(
         context,
         explicitQuality: view.quality,
       );
-      _requestedPreset = requested;
-      _applyPreset(requested);
-    } else if (sceneChanged && _preset != null) {
-      _applyPreset(_preset!);
+    }
+    if (sceneChanged ||
+        view.quality != previous.quality ||
+        view.dynamicScaling != previous.dynamicScaling) {
+      _syncQualityPreference(newScene: sceneChanged);
     }
     if (view.ipd != previous.ipd && view.ipd != null) {
       _rig.ipd = view.ipd!;
@@ -895,7 +1074,24 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         _appResumed &&
         TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
-    if (!sceneActive) _input.reset();
+    _worldPanel.bindView(viewId: View.of(context).viewId, route: ModalRoute.of(context), active: sceneActive);
+    if (!sceneActive) {
+      if (_sceneActive) {
+        _leftPinchClock.cancel(pressed: _pinchTapAndTypeDetector.activeFingerFor(ControllerHand.left) != null);
+        _rightPinchClock.cancel(pressed: _pinchTapAndTypeDetector.activeFingerFor(ControllerHand.right) != null);
+        _pinchTapAndTypeDetector.reset();
+      }
+      _input.reset();
+      _handLaser?.clear(this);
+      _worldLaserStart = null;
+      _pointingRight = null;
+      if (_handLaserFocused) {
+        _handLaserFocused = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_handLaserFocused) view.handLaserFocus?.onChanged(false);
+        });
+      }
+    }
     if (sceneActive && !_sceneActive) {
       _enforceImmersiveLandscape();
     }
@@ -958,6 +1154,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
 
   @override
   void dispose() {
+    _worldPanel.dispose();
+    _handLaser?.clear(this);
     if (vrActiveHandHoldHud.value.active) {
       vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
     }
@@ -1032,8 +1230,6 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         }
       }
     }
-    view.onInteractionRay?.call(_input.ray);
-
     final t = elapsed.inMicroseconds / 1000000.0;
     if (t > 0.20 &&
         systemGazeEnabled &&
@@ -1049,9 +1245,21 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         _rig.cameraRig.rotation,
         t,
         trackedHands: trackedHands,
+        handOverlayActive: _handLaser?.handOverlayActive ?? false,
       );
     }
+    if (_worldPanel.isOpen) {
+      _worldPanel.tickDepth(
+        _input.ray, dt, pointing: _controllerPointing,
+      );
+      if (_worldPanel.updateDensity(dt)) {
+        // Rebuild the existing SceneView once per settled density change.
+        // The panel component and the route it hosts keep their identity.
+        setState(() {});
+      }
+    }
     _syncTrackedHandInteraction(trackedHands, t);
+    view.onInteractionRay?.call(_input.ray);
 
     // Hands-free zenith recenter (looking up > 55°). CameraRig pitch is
     // positive *downward* — the same convention the controller feedback's
@@ -1069,13 +1277,40 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       if (_zenithProgress.value != progress) _zenithProgress.value = progress;
     }
 
-    if (view.gazeEnabled || systemGazeEnabled) {
+    var handLaserFocused = false;
+    if (view.gazeEnabled || systemGazeEnabled || _input.pointerActive || _worldPanel.isOpen) {
       final ray = _input.ray;
       final node = _pickInputNode(ray);
       if (_input.pointerActive) {
         _pointerPosition.setFrom(ray.direction);
         _pointerPosition.scale(_pointerDistance);
         _pointerPosition.add(ray.origin);
+        final right = _pointingRight;
+        if (_input.state.pointerSource == VrInputSource.cameraHand &&
+            right != null) {
+          _worldLaserStart = ray.origin.clone();
+          _handLaser?.publish(
+            this,
+            _rig,
+            right,
+            _pointerPosition,
+            activeOptics: _lensWarpActive ? _viewerProfile : null,
+            inset: view.stereoImageInset,
+          );
+          _reportVisibleHandLaser(ray.origin, t);
+          final focus = view.handLaserFocus;
+          if (focus != null && identical(node, focus.target) &&
+              vrIsSystemModalOpen?.call() != true) {
+            final hand = right ? trackedHands?.right : trackedHands?.left;
+            final laser = _handLaser;
+            final widgetHasPress = laser != null &&
+                laser.widgetPinchDown(right) && laser.ownsWidgetPinch(right);
+            if (hand != null && !widgetHasPress &&
+                laser?.hitWidget?.call(right, hand) != true) {
+              handLaserFocused = true;
+            }
+          }
+        }
       }
       String? id;
       if (node != null && node.name.isNotEmpty) {
@@ -1093,8 +1328,12 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       _gaze.update(
         dt,
         id,
-        dwellEnabled: !_input.pointerActive && !gazeSuppressed,
+        dwellEnabled: !_worldPanel.isModal && (node == null || !identical(node, _worldPanel.node)) && !_input.pointerActive && !gazeSuppressed,
       );
+    }
+    if (handLaserFocused != _handLaserFocused) {
+      _handLaserFocused = handLaserFocused;
+      view.handLaserFocus?.onChanged(handLaserFocused);
     }
     if (_input.pointerActive || hadPointer) _pointerRepaint.markDirty();
     view.onTick?.call(elapsed, dt);
@@ -1106,6 +1345,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       dtSeconds: dt,
       fovRadiansY: _rig.cameraRig.fovY,
     );
+    if (_stableTurnTargets) {
+      _predictiveCuller.observeTurnPacing(view.scene.pacedFrameCount);
+    }
     // Vehicle demos may update bodyYaw and eye position in their onTick.
     final hadFeedback = _feedbackVisuals?.root.visible ?? false;
     _feedbackVisuals?.updatePose(_rig);
@@ -1185,6 +1427,28 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
   }
 
+  double _lastHandViewportCheck = -1;
+  void _reportVisibleHandLaser(vm.Vector3 start, double now) {
+    final laser = _handLaser;
+    if (laser == null) return;
+    if (now - _lastHandViewportCheck < .10 && (laser.status.value == VrHandLaserStatus.pointing || laser.status.value == VrHandLaserStatus.outsideView)) return;
+    _lastHandViewportCheck = now;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final mono = vrHandheldConsoleMode.value;
+    final size = mono ? box.size : Size(box.size.width * .5, box.size.height);
+    bool visible(StereoEye? eye) {
+      final camera = eye == null ? _rig.centerCamera() : _rig.eyeCamera(eye);
+      final optical = laser.cameraProjection;
+      final a = optical == null ? camera.worldToScreen(start, size) :
+          optical.projectIndex(isRight: _pointingRight!, viewport: size);
+      final b = laser.projectTarget(_pointingRight!, eye, size);
+      return a != null && b != null && vrHandBeamInView(size, a, b);
+    }
+    final seen = mono ? visible(null) : visible(StereoEye.left) || visible(StereoEye.right);
+    laser.report(seen ? VrHandLaserStatus.pointing : VrHandLaserStatus.outsideView);
+  }
+
   bool _dispatchHandPinchEvent(VrPinchEvent pinchEvent) {
     final arbiter = _activeArbiter;
     if (arbiter == null) return false;
@@ -1202,16 +1466,163 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
   }
 
+  final _panelHandFreshness = [VrHandLaserFreshness(), VrHandLaserFreshness()];
+
+  final _noticeInput = VrSpatialInputState();
+  final _noticeRay = vm.Ray.originDirection(vm.Vector3.zero(), vm.Vector3(0, 0, -1));
+
+  void _syncWorldPanelHands(VrTrackedHandsSnapshot? hands, double now, {bool notice = false}) {
+    final remote = _controllerPointing;
+    final previous = _pointingRight;
+    final selected = _handLaserTracker.resolve(hands, timeSeconds: now,
+        previousRight: previous, tapReleased: previous != null && _beaconHandPinchWasDown,
+        competingGesture: hands?.airPaintActive ?? false, otherPointer: remote, host: _handLaser);
+    final input = notice ? _noticeInput : _input.state;
+    if (selected != null) {
+      if (!notice) {
+        _pointingRight = selected.right;
+        _beaconHandPinchWasDown = selected.hand.primaryPinchStrength >=
+            (_beaconHandPinchWasDown ? VrHandLaserAim.openStrength : VrHandLaserAim.closeStrength);
+      }
+      _beaconHandPointerPayload
+        ..['handOrigin'] = selected.aim.origin
+        ..['laserX'] = selected.aim.x
+        ..['laserY'] = selected.aim.y
+        ..['relativeToHead'] = true;
+      input.handleEvent(VrInputEvent(type: VrInputType.pointerMove,
+          source: VrInputSource.cameraHand, data: _beaconHandPointerPayload));
+      if (notice) input.writeRay(_noticeRay, origin: _rig.eyeCenter, forward: _rig.forward,
+          screenRight: _rig.screenRight, up: _rig.up);
+    } else if (!notice) {
+      _pointingRight = null;
+      _beaconHandPinchWasDown = false;
+      _worldLaserStart = null;
+      _handLaser?.clear(this);
+      input.handleEvent(VrInputEvent(type: VrInputType.pointerMove,
+          source: VrInputSource.cameraHand, active: false));
+    }
+    _worldPanel.beginHandFrame();
+    for (var i = 0; i < 2; i++) {
+      final right = i == 1;
+      final s = right ? hands?.right : hands?.left;
+      if (remote || hands?.airPaintActive == true || s == null ||
+          _handLaser?.registered(right) == false ||
+          !_panelHandFreshness[i].accepts(s, hands!.timestampMicros, now)) {
+        _worldPanel.loseHand(right);
+        continue;
+      }
+      final aim = selected?.right == right ? selected!.aim : VrHandLaserAim.fromHand(s, right: right);
+      if (aim == null) {
+        _worldPanel.loseHand(right);
+        continue;
+      }
+      _worldPanel.updateHand(right: right,
+          captureUs: s.holdCaptureTimestampMicros ?? s.captureTimestampMicros ?? -1,
+          nowUs: hands.timestampMicros, tip: vrHeadRelativePointToWorld(_rig, aim.origin),
+          strength: s.primaryPinchStrength,
+          hasMeasuredTip: s.hasMeasuredTip,
+          indexExtended: s.posture == VrHandPosture.pointing,
+          ray: selected?.right == right ? (notice ? _noticeRay : _input.ray) : null);
+    }
+    if (remote) _worldPanel.pointerHover(_input.ray);
+    _worldPanel.endHandFrame();
+  }
+
+  VrMudraHandInput? _mudraInput(VrTrackedHandSample? s, int? snapshotUs) {
+    if (s == null || !s.isTracked) return null;
+    return VrMudraHandInput(
+      tracked: s.isTracked,
+      captureTimestampMicros:
+          s.captureTimestampMicros ?? snapshotUs,
+      holdCaptureTimestampMicros: s.holdCaptureTimestampMicros,
+      confidence: s.confidence,
+      landmarks21Normalized: s.landmarks21Normalized,
+      worldLandmarks21: s.worldLandmarks21,
+      headRelativeMeters: s.headRelativeMeters,
+      palmDepthMeters: s.palmDepthMeters,
+      coarsePosture: s.posture,
+      coarseOpenness: s.openness,
+      coarsePinching: s.isPinching,
+      remoteObservations: s.multiViewMudraObservations,
+    );
+  }
+
+  void _publishMudraAxes(VrMudraFrameState mudraState) {
+    if (mudraState.walk.isMoving || _mudraWalkWasEmitting) {
+      _mudraWalkWasEmitting = mudraState.walk.isMoving;
+      final navEvent = mudraState.toNavigationInputEvent();
+      if (_activeArbiter != null) {
+        _activeArbiter!.emit(
+          type: navEvent.type,
+          source: navEvent.source,
+          data: navEvent.data,
+          active: navEvent.active,
+        );
+      } else {
+        _input.handleEvent(navEvent);
+      }
+    }
+    if (mudraState.isLooking || _mudraLookWasEmitting) {
+      _mudraLookWasEmitting = mudraState.isLooking;
+      final lookEvent = mudraState.toLookInputEvent();
+      if (_activeArbiter != null) {
+        _activeArbiter!.emit(
+          type: lookEvent.type,
+          source: lookEvent.source,
+          data: lookEvent.data,
+          active: lookEvent.active,
+        );
+      } else {
+        _input.handleEvent(lookEvent);
+      }
+    }
+  }
+
   void _syncTrackedHandInteraction(
     VrTrackedHandsSnapshot? trackedHands,
     double timeSeconds,
   ) {
+    if (_worldPanel.isOpen) {
+      final modal = _worldPanel.isModal;
+      final wasOwned = _worldPanel.ownsInteraction;
+      // The modal owns commands, but its live reader still needs the newest
+      // optical samples, including losses. Do this before a tap can close it.
+      if (modal) {
+        vrSharedMudraEngine.update(
+          leftInput: _mudraInput(trackedHands?.left, trackedHands?.timestampMicros),
+          rightInput: _mudraInput(trackedHands?.right, trackedHands?.timestampMicros),
+          timeSeconds: _mudraClock.elapsedMicroseconds / Duration.microsecondsPerSecond,
+          readOnly: true,
+        );
+      }
+      _syncWorldPanelHands(trackedHands, timeSeconds, notice: !modal);
+      if (modal || wasOwned || _worldPanel.ownsInteraction) {
+        if (!modal && !wasOwned) {
+          _leftPinchClock.cancel(pressed: true);
+          _rightPinchClock.cancel(pressed: true);
+          _pinchTapAndTypeDetector.reset();
+          _handPinchDetector.reset();
+        }
+        return;
+      }
+    }
     // 1. Evaluate multi-finger Pinch Tap / Pinch Drag / PinchType for BOTH
     // tracked hands (even when hands rest comfortably below shoulder height so
     // resting-hand PinchType works in Wordsphere without gorilla arm).
     final emittedPinches = <VrPinchEvent>[];
+    final separateFingers = view.fingerSpecificPinches || trackedHands?.airPaintActive == true;
+    final handShortcut = !separateFingers && vrOnHandIndexHoldCommit != null;
+    _handLaser?.observePinch(false, trackedHands?.left);
+    _handLaser?.observePinch(true, trackedHands?.right);
     void evaluateHand(ControllerHand handId, VrTrackedHandSample? sample) {
-      if (sample == null || !sample.isTracked) {
+      final clock = handId == ControllerHand.right ? _rightPinchClock : _leftPinchClock;
+      final latched = _pinchTapAndTypeDetector.activeFingerFor(handId);
+      // A missing finger source cancels its press even in scenes without a
+      // menu shortcut. A predicted pose must not masquerade as a release.
+      final stamp = sample?.holdCaptureTimestampMicros ?? sample?.captureTimestampMicros;
+      if (sample == null || !sample.isTracked ||
+          (stamp != null && !clock.isMeasured(stamp, trackedHands!.timestampMicros))) {
+        clock.cancel(pressed: latched == VrPinchFinger.indexFinger);
         emittedPinches.addAll(
           _pinchTapAndTypeDetector.clearHand(
             handId,
@@ -1220,31 +1631,86 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         );
         return;
       }
+      if (!handShortcut && clock.waitForOpen) {
+        if (sample.primaryPinchStrength >= VrHandLaserAim.openStrength) return;
+        clock.waitForOpen = false;
+      }
+      var eventTime = timeSeconds;
+      var measuredIndex = true;
+      if (handShortcut) {
+        measuredIndex = stamp != null;
+        if (stamp == null || clock.hasGap(stamp, timeSeconds)) {
+          clock.cancel(pressed: latched == VrPinchFinger.indexFinger);
+          if (latched == VrPinchFinger.indexFinger || stamp != null) {
+            emittedPinches.addAll(_pinchTapAndTypeDetector.clearHand(handId, timeSeconds: clock.eventTime));
+          }
+        }
+        if (stamp != null) {
+          if (stamp == clock.stamp) return;
+          clock.advance(stamp, timeSeconds);
+          eventTime = clock.eventTime;
+          if (sample.primaryPinchStrength < VrHandLaserAim.openStrength) {
+            clock.waitForOpen = false;
+          }
+        }
+      }
       final r = sample.headRelativeMeters;
       final d = (-r.z).clamp(0.20, 1.25);
       final lx = (r.x / d).clamp(-0.95, 0.95);
       final ly = ((r.y + 0.06) / d).clamp(-0.95, 0.95);
+      // Preserve dedicated pose commands on coarse sources as well, where
+      // the landmarks needed to detect an extended index may be absent.
+      final excludeIndex = !separateFingers &&
+          (sample.posture == VrHandPosture.fist ||
+              (handShortcut && (!measuredIndex || clock.waitForOpen ||
+                  sample.posture == VrHandPosture.peace ||
+                  sample.posture == VrHandPosture.rockOn ||
+                  sample.posture == VrHandPosture.thumbsUp)));
+      final strengths = separateFingers
+          ? sample.resolvedFingerStrengths
+          : VrHandLaserAim.clickStrengths(sample);
+      if (excludeIndex) {
+        strengths.remove(VrPinchFinger.indexFinger);
+        if (latched == VrPinchFinger.indexFinger) {
+          clock.cancel(pressed: true);
+          emittedPinches.addAll(_pinchTapAndTypeDetector.clearHand(handId, timeSeconds: eventTime));
+        }
+      }
+      if (!separateFingers && latched != null && latched != VrPinchFinger.indexFinger) {
+        emittedPinches.addAll(_pinchTapAndTypeDetector.clearHand(handId, timeSeconds: timeSeconds));
+      }
       emittedPinches.addAll(
         _pinchTapAndTypeDetector.updateFromStrengths(
           hand: handId,
-          fingerStrengths: sample.resolvedFingerStrengths,
-          timeSeconds: timeSeconds,
+          fingerStrengths: strengths,
+          indexClick: !separateFingers,
+          allowHold: !separateFingers && sample.canHoldPinch,
+          stationaryIndexShortcut: handShortcut || (!separateFingers &&
+              _pointingRight == (handId == ControllerHand.right)),
+          depthMeters: sample.palmDepthMeters,
+          timeSeconds: eventTime,
           aimX: lx,
           aimY: ly,
           rayOrigin: _input.ray.origin,
           rayDirection: _input.ray.direction,
         ),
       );
+      if (_tracePinch && latched == null &&
+          _pinchTapAndTypeDetector.activeFingerFor(handId) != null) {
+        debugPrint('[VR_PINCH] ${handId.name} down ${sample.primaryPinchFinger.name} '
+            'pose=${sample.posture.name} aiming=${sample.isIndexAiming} laser=$_pointingRight focus=$_handLaserFocused');
+      }
     }
 
     evaluateHand(ControllerHand.left, trackedHands?.left);
     evaluateHand(ControllerHand.right, trackedHands?.right);
 
     var indexPinchConsumed = false;
+    ControllerHand? tappedIndex;
     var indexPrimaryTapFired = false;
     var indexSecondaryDoubleTapFired = false;
     VrHandHoldVisualState? nextHoldHud;
-    var commitMenuHold = false;
+    ControllerHand? commitMenuHand;
     var commitBackHold = false;
 
     vm.Vector3? handWorldFor(ControllerHand handId) {
@@ -1252,20 +1718,33 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           ? trackedHands?.left
           : trackedHands?.right;
       if (s == null || !s.isTracked) return null;
-      return vrHeadRelativePointToWorld(_rig, s.pinchTipHeadRelativeMeters);
+      return vrHeadRelativePointToWorld(_rig, s.primaryPinchTipHeadRelativeMeters);
     }
 
     final airPainting = trackedHands?.airPaintActive ?? false;
     final systemModalOpen = vrIsSystemModalOpen?.call() == true;
     final prevMudra = vrSharedMudraEngine.latestState;
-    final mudraOwnsHoldGestures =
-        prevMudra.isArmed || prevMudra.gate.holdProgress > 0.03;
+    final mudraOwnsHoldGestures = prevMudra.gate.holdProgress > 0.03 ||
+        (handShortcut
+            ? prevMudra.walk.isMoving || prevMudra.worldTurn.active ||
+                (prevMudra.chargingRule != null &&
+                    !(_pointingRight != null && prevMudra.chargingRule!.action == VrMudraSemanticAction.confirmSelect))
+            : prevMudra.isArmed);
 
     for (final pinch in emittedPinches) {
-      final consumed = systemModalOpen
-          ? false
-          : _dispatchHandPinchEvent(pinch);
-      if (!systemModalOpen && view.onHandPinchEvent != null) {
+      final ownedByWidget = pinch.finger == VrPinchFinger.indexFinger &&
+          _handLaser?.ownsWidgetPinch(pinch.hand == ControllerHand.right) == true;
+      if (_tracePinch && pinch.kind != VrPinchGestureKind.holdProgress &&
+          pinch.kind != VrPinchGestureKind.dragUpdate) {
+        debugPrint('[VR_PINCH] ${pinch.hand.name} ${pinch.kind.name} '
+            'widget=$ownedByWidget focus=$_handLaserFocused');
+      }
+      final holding = pinch.kind == VrPinchGestureKind.holdProgress ||
+          pinch.kind == VrPinchGestureKind.holdCommit;
+      final backHold = !handShortcut && pinch.isDoublePinchHold;
+      if (ownedByWidget && !(handShortcut && holding)) continue;
+      final consumed = !systemModalOpen && !ownedByWidget && _dispatchHandPinchEvent(pinch);
+      if (!systemModalOpen && !ownedByWidget && view.onHandPinchEvent != null) {
         view.onHandPinchEvent!(
           pinch,
           _input.ray,
@@ -1277,42 +1756,60 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           indexPinchConsumed = true;
         } else if (pinch.kind == VrPinchGestureKind.tap) {
           indexPrimaryTapFired = true;
+          tappedIndex = pinch.hand;
         } else if (pinch.kind == VrPinchGestureKind.doubleTap) {
           indexSecondaryDoubleTapFired = true;
+          tappedIndex = pinch.hand;
         } else if (pinch.kind == VrPinchGestureKind.holdProgress &&
             !airPainting &&
             !systemModalOpen &&
             !mudraOwnsHoldGestures &&
-            (pinch.isDoublePinchHold || !_pinchGrabController.isGrabbing)) {
+            (backHold || !_pinchGrabController.isGrabbing)) {
           nextHoldHud = VrHandHoldVisualState(
             active: true,
             progress: pinch.holdProgress,
-            isBackHold: pinch.isDoublePinchHold,
+            isBackHold: backHold,
             hand: pinch.hand,
-            label: pinch.isDoublePinchHold
+            label: backHold
                 ? 'Volver a VRlizate'
-                : 'Menú VRlizate',
+                : handShortcut
+                    ? (pinch.hand == ControllerHand.right ? 'Apps' : 'Configuración')
+                    : 'Menú VRlizate',
           );
         } else if (pinch.kind == VrPinchGestureKind.holdCommit &&
             !airPainting &&
             !systemModalOpen &&
             !mudraOwnsHoldGestures &&
-            (pinch.isDoublePinchHold || !_pinchGrabController.isGrabbing)) {
-          if (pinch.isDoublePinchHold) {
+            (backHold || !_pinchGrabController.isGrabbing)) {
+          if (backHold) {
             commitBackHold = true;
           } else {
-            commitMenuHold = true;
+            commitMenuHand ??= pinch.hand;
           }
         }
       }
     }
 
-    if (commitMenuHold) {
+    if (commitMenuHand != null) {
       if (vrActiveHandHoldHud.value.active) {
         vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
       }
       if (view.enableHaptics) HapticFeedback.heavyImpact();
-      vrOnHandMenuHoldCommit?.call();
+      final shortcut = vrOnHandIndexHoldCommit;
+      if (shortcut != null) {
+        final hand = commitMenuHand == ControllerHand.right
+            ? trackedHands?.right : trackedHands?.left;
+        _worldPanel.setNearHand(hand?.hasMeasuredTip == true &&
+            hand!.primaryPinchTipHeadRelativeMeters.z >= -.65);
+        try {
+          shortcut(commitMenuHand, context);
+        } finally {
+          _worldPanel.setNearHand(false);
+        }
+        if (_worldPanel.isModal) return;
+      } else {
+        vrOnHandMenuHoldCommit?.call();
+      }
     } else if (commitBackHold) {
       if (vrActiveHandHoldHud.value.active) {
         vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
@@ -1334,41 +1831,28 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       if (vrActiveHandHoldHud.value != nextHoldHud) {
         vrActiveHandHoldHud.value = nextHoldHud;
       }
-    } else if (vrActiveHandHoldHud.value.active) {
+    } else if (vrActiveHandHoldHud.value.active &&
+        (!handShortcut || _pinchTapAndTypeDetector.activeFingerFor(vrActiveHandHoldHud.value.hand) != VrPinchFinger.indexFinger ||
+            _pinchTapAndTypeDetector.isDragging(vrActiveHandHoldHud.value.hand) ||
+            (vrActiveHandHoldHud.value.hand == ControllerHand.right
+                ? trackedHands?.right : trackedHands?.left)?.canHoldPinch != true ||
+            systemModalOpen || mudraOwnsHoldGestures || airPainting)) {
       vrActiveHandHoldHud.value = VrHandHoldVisualState.idle;
     }
 
-    // 1b. Combinatorial eMudras (`vrlizate_mudras`):
+    // 1b. Combinatorial vMudras (`vrlizate_mudras`):
     //     - Dhyana Gate: stack one hand over the other (0.6 s) to arm/disarm.
     //     - Padacara Finger-Walk: alternate Index+Middle fingers to walk with
     //       intensity-proportional speed + Right Index 360° compass steering.
-    //     - Discrete hold eMudras: Confirm, Passthrough, Recenter, Jump, Menu, Back.
+    //     - Discrete hold vMudras: Confirm, Passthrough, Recenter, Jump, Menu, Back.
     final leftHand = trackedHands?.left;
     final rightHand = trackedHands?.right;
-    VrMudraHandInput? toMudraInput(VrTrackedHandSample? s) {
-      if (s == null || !s.isTracked) return null;
-      return VrMudraHandInput(
-        tracked: s.isTracked,
-        captureTimestampMicros:
-            s.captureTimestampMicros ?? trackedHands?.timestampMicros,
-        holdCaptureTimestampMicros: s.holdCaptureTimestampMicros,
-        confidence: s.confidence,
-        landmarks21Normalized: s.landmarks21Normalized,
-        worldLandmarks21: s.worldLandmarks21,
-        headRelativeMeters: s.headRelativeMeters,
-        palmDepthMeters: s.palmDepthMeters,
-        coarsePosture: s.posture,
-        coarseOpenness: s.openness,
-        coarsePinching: s.isPinching,
-        remoteObservations: s.multiViewMudraObservations,
-      );
-    }
-
     final mudraState = vrSharedMudraEngine.update(
-      leftInput: toMudraInput(leftHand),
-      rightInput: toMudraInput(rightHand),
+      leftInput: _mudraInput(leftHand, trackedHands?.timestampMicros),
+      rightInput: _mudraInput(rightHand, trackedHands?.timestampMicros),
       timeSeconds: _mudraClock.elapsedMicroseconds / Duration.microsecondsPerSecond,
       suppressed: airPainting || _pinchGrabController.isGrabbing,
+      locomotionSuppressed: systemModalOpen,
     );
     if (mudraState.gate.justToggled && view.enableHaptics) {
       HapticFeedback.heavyImpact();
@@ -1377,34 +1861,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       _lastMudraStepCount = mudraState.walk.stepCount;
       if (view.enableHaptics) HapticFeedback.selectionClick();
     }
-    if (mudraState.walk.isMoving || _mudraWalkWasEmitting) {
-      _mudraWalkWasEmitting = mudraState.walk.isMoving;
-      final navEvent = mudraState.toNavigationInputEvent();
-      if (_activeArbiter != null) {
-        _activeArbiter!.emit(
-          type: navEvent.type,
-          source: navEvent.source,
-          data: navEvent.data,
-          active: navEvent.active,
-        );
-      } else {
-        _input.handleEvent(navEvent);
-      }
-    }
-    if (mudraState.worldTurn.isTurning || _mudraLookWasEmitting) {
-      _mudraLookWasEmitting = mudraState.worldTurn.isTurning;
-      final lookEvent = mudraState.toLookInputEvent();
-      if (_activeArbiter != null) {
-        _activeArbiter!.emit(
-          type: lookEvent.type,
-          source: lookEvent.source,
-          data: lookEvent.data,
-          active: lookEvent.active,
-        );
-      } else {
-        _input.handleEvent(lookEvent);
-      }
-    }
+    _publishMudraAxes(mudraState);
     final mudraCmd = mudraState.triggeredEvent;
     if (mudraCmd != null) {
       if (view.enableHaptics) HapticFeedback.heavyImpact();
@@ -1462,6 +1919,22 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
             }
           }
         case VrMudraSemanticAction.confirmSelect:
+          if (_laserPressRight != null && !systemModalOpen) break;
+          // An armed Gyan can confirm before the user opens their fingers.
+          // Retire only its hand's pending click/hold, including on a modal.
+          void consumeConfirmation(ControllerHand side, _HandPinchCaptureClock clock) {
+            if (_pinchTapAndTypeDetector.activeFingerFor(side) != VrPinchFinger.indexFinger) return;
+            clock.cancel(pressed: true);
+            _pinchTapAndTypeDetector.clearHand(side, timeSeconds: timeSeconds);
+          }
+          if (!separateFingers) {
+            if (mudraState.left.isConfirmationPinch) {
+              consumeConfirmation(ControllerHand.left, _leftPinchClock);
+            }
+            if (mudraState.right.isConfirmationPinch) {
+              consumeConfirmation(ControllerHand.right, _rightPinchClock);
+            }
+          }
           if (systemModalOpen && vrOnSystemModalConfirm?.call() == true) {
             break;
           }
@@ -1499,14 +1972,15 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     //     Bring both hands together -> push forward into depth -> spread wide
     //     & pull back to glide forward smoothly across any VR world!
     //     Suppressed whenever Dhyana stacked-hand gate, finger-walk, Chakra-Turn,
-    //     or a discrete eMudra is actively engaged to avoid any gesture collision.
+    //     or a discrete vMudra is actively engaged to avoid any gesture collision.
     final swimSuppressedByMudra =
         mudraState.gate.stackedDetected ||
         mudraState.gate.justToggled ||
         mudraState.walk.isMoving ||
         mudraState.walk.stanceReady ||
         mudraState.worldTurn.active ||
-        mudraState.chargingRule != null;
+        (mudraState.chargingRule != null &&
+            !(_pointingRight != null && mudraState.chargingRule!.action == VrMudraSemanticAction.confirmSelect));
     final swimUpdate = _swimDetector.update(
       leftHeadRel: leftHand?.isTracked == true
           ? leftHand!.headRelativeMeters
@@ -1559,15 +2033,49 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
     }
 
-    // 2. Drive the 3D pointing ray from a raised active hand (never overriding
-    // a higher-priority smartphone laser remote). Even when hands rest below
-    // shoulder height (no gorilla arm), Index Pinch Tap and 3D Pinch-Grab still
-    // act on the active gaze/pointer ray!
-    final pointing = trackedHands?.activePointingHand;
+    // Only the pointing hand drives the world ray. Keep the same hand through
+    // finger closure and the tap's release frame.
     final remotePhoneOwnsPointer =
-        _input.pointerActive && !_beaconHandPointingWasActive;
+        _input.pointerActive &&
+        _input.state.pointerSource != VrInputSource.cameraHand;
+    final blocked =
+        airPainting ||
+        mudraState.walk.stanceReady ||
+        mudraState.walk.isMoving ||
+        mudraState.worldTurn.active ||
+        mudraState.gate.stackedDetected ||
+        (mudraState.chargingRule != null &&
+            !(_pointingRight != null && mudraState.chargingRule!.action == VrMudraSemanticAction.confirmSelect));
+    // Remember the owner's close edge until release. Loss or another hand
+    // taking over mid-pinch must never turn that press into a gaze click.
+    bool indexPressDown(ControllerHand hand) =>
+        _pinchTapAndTypeDetector.activeFingerFor(hand) == VrPinchFinger.indexFinger;
+    if (!indexPrimaryTapFired && !indexSecondaryDoubleTapFired &&
+        !indexPressDown(ControllerHand.right) && !indexPressDown(ControllerHand.left)) {
+      _laserPressRight = null;
+      _laserPressLostAim = false;
+    } else if (_pointingRight != null &&
+        _laserPressRight == null &&
+        indexPressDown(_pointingRight! ? ControllerHand.right : ControllerHand.left)) {
+      _laserPressRight = _pointingRight;
+    }
+    final resolved = _handLaserTracker.resolve(trackedHands, timeSeconds: timeSeconds,
+        previousRight: _pointingRight, tapReleased: indexPrimaryTapFired || indexSecondaryDoubleTapFired,
+        competingGesture: blocked, otherPointer: remotePhoneOwnsPointer, host: _handLaser);
+    if (_laserPressRight != null && resolved?.right != _laserPressRight) {
+      _laserPressLostAim = true;
+    }
+    final selectedRight = resolved?.right ?? false;
+    final pointing = resolved?.hand;
+    final aim = resolved?.aim;
+    if (resolved == null) _handLaser?.report(_handLaserTracker.status);
     VrAimRaySample? prePinchSample;
-    if (pointing == null || remotePhoneOwnsPointer) {
+    if (aim == null || pointing == null || remotePhoneOwnsPointer) {
+      _handLaser?.clear(this);
+      _worldLaserStart = null;
+      _pointingRight = null;
+      _pinchAim = null;
+      _laserPinchStart = null;
       if (_beaconHandPointingWasActive) {
         _beaconHandPointingWasActive = false;
         _beaconHandPinchWasDown = false;
@@ -1576,14 +2084,14 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         if (_activeArbiter != null) {
           _activeArbiter!.emit(
             type: VrInputType.pointerMove,
-            source: VrInputSource.externalPeripheral,
+            source: VrInputSource.cameraHand,
             active: false,
           );
         } else {
           _input.state.handleEvent(
             VrInputEvent(
               type: VrInputType.pointerMove,
-              source: VrInputSource.externalPeripheral,
+              source: VrInputSource.cameraHand,
               active: false,
             ),
           );
@@ -1607,13 +2115,18 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         return;
       }
     } else {
-      final rel = pointing.headRelativeMeters;
-      final forwardDepth = (-rel.z).clamp(0.20, 1.25);
-      final liveLaserX = (rel.x / forwardDepth).clamp(-0.95, 0.95);
-      final liveLaserY = ((rel.y + 0.06) / forwardDepth).clamp(-0.95, 0.95);
+      if (_pointingRight != selectedRight) {
+        _handAimHistory.clear();
+        _handPinchDetector.reset();
+        _beaconHandPinchWasDown = false;
+        _pinchAim = null;
+      }
+      _pointingRight = selectedRight;
+      final liveLaserX = aim.x;
+      final liveLaserY = aim.y;
 
       final pinching = _handPinchDetector.updateStrength(
-        pointing.pinchStrengthFor(VrPinchFinger.indexFinger),
+        pointing.primaryPinchStrength,
       );
       // Record aim rays while fingers are open so pinching can rewind ~100 ms
       // to cancel the ~5.6 deg finger-closure pull on mobile cameras.
@@ -1621,7 +2134,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         _handAimHistory.add(
           VrAimRaySample(
             timeSeconds: timeSeconds,
-            origin: _input.ray.origin.clone(),
+            // Keep the origin in head coordinates, just like laser X/Y.
+            origin: aim.origin,
             direction: _input.ray.direction.clone(),
             normalizedX: liveLaserX,
             normalizedY: liveLaserY,
@@ -1630,10 +2144,21 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       }
 
       final justPinched = pinching && !_beaconHandPinchWasDown;
+      if (justPinched) {
+        _pinchAim = _handAimHistory.sampleAt(timeSeconds - .10);
+        _laserPinchStart = timeSeconds;
+        _laserPressRight = selectedRight;
+      } else if (!pinching) {
+        _laserPinchStart = null;
+      }
       prePinchSample =
-          (justPinched || indexPrimaryTapFired || indexSecondaryDoubleTapFired)
-          ? _handAimHistory.sampleAt(timeSeconds - 0.10)
+          (pinching || indexPrimaryTapFired || indexSecondaryDoubleTapFired)
+          ? _pinchAim
           : null;
+      // Rewind the entire ray. A live fingertip with a frozen direction
+      // would translate the hit away from the highlighted object.
+      _beaconHandPointerPayload['handOrigin'] =
+          prePinchSample?.origin ?? aim.origin;
       _beaconHandPointerPayload['laserX'] =
           prePinchSample?.normalizedX ?? liveLaserX;
       _beaconHandPointerPayload['laserY'] =
@@ -1645,7 +2170,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       if (_activeArbiter != null) {
         _activeArbiter!.emit(
           type: VrInputType.pointerMove,
-          source: VrInputSource.externalPeripheral,
+          source: VrInputSource.cameraHand,
           data: _beaconHandPointerPayload,
           active: true,
         );
@@ -1653,16 +2178,19 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         _input.state.handleEvent(
           VrInputEvent(
             type: VrInputType.pointerMove,
-            source: VrInputSource.externalPeripheral,
+            source: VrInputSource.cameraHand,
             data: _beaconHandPointerPayload,
             active: true,
           ),
         );
       }
+      if (_input.state.pointerSource != VrInputSource.cameraHand) {
+        _handLaser?.report(VrHandLaserStatus.controllerActive);
+      }
     }
 
     // Suppress accidental pinch clicks while actively walking / turning / gating
-    // with eMudras so finger movement never double-triggers NPCs or wall cards.
+    // with vMudras so finger movement never double-triggers NPCs or wall cards.
     final suppressPinchClicksForMudra =
         mudraState.walk.isMoving ||
         mudraState.walk.stanceReady ||
@@ -1685,30 +2213,41 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     }
 
     // Mouse-style Primary Click (single Pinch tap) & Secondary Click (Double Pinch).
+    final ownerMatches =
+        _pointingRight == null ||
+        (_pointingRight == (tappedIndex == ControllerHand.right));
+    final canSelect =
+        !remotePhoneOwnsPointer &&
+        !airPainting &&
+        !_laserPressLostAim &&
+        ownerMatches &&
+        (_laserPressRight == null || _laserPressRight == _pointingRight) &&
+        (_handLaser?.cameraProjection == null || _pointingRight != null);
+    if (_tracePinch && indexPrimaryTapFired) {
+      debugPrint('[VR_PINCH] selectable=$canSelect lost=$_laserPressLostAim '
+          'consumed=$indexPinchConsumed gesture=$suppressPinchClicksForMudra '
+          'grab=${_pinchGrabController.isGrabbing}');
+    }
     if (indexPrimaryTapFired &&
+        canSelect &&
         !indexPinchConsumed &&
         !suppressPinchClicksForMudra &&
         !_pinchGrabController.isGrabbing) {
       if (_activeArbiter != null) {
         _activeArbiter!.emit(
           type: VrInputType.select,
-          source: VrInputSource.externalPeripheral,
+          source: VrInputSource.cameraHand,
           data: const <String, dynamic>{'handPinch': true},
         );
       } else {
-        final pickRay = prePinchSample != null
-            ? vm.Ray.originDirection(
-                prePinchSample.origin,
-                prePinchSample.direction,
-              )
-            : _input.ray;
-        final node = _pickInputNode(pickRay);
+        final node = _pickInputNode(_input.ray);
         if (node != null) {
           _activateGazeNode(node);
           if (view.enableHaptics) HapticFeedback.selectionClick();
         }
       }
     } else if (indexSecondaryDoubleTapFired &&
+        canSelect &&
         !indexPinchConsumed &&
         !suppressPinchClicksForMudra &&
         !_pinchGrabController.isGrabbing) {
@@ -1731,12 +2270,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     //    wherever the hand moves in 3D space (suppressed during Air Paint or
     //    Double-Pinch Back Hold).
     if (view.enablePinchObjectGrab) {
-      final pickRay = prePinchSample != null
-          ? vm.Ray.originDirection(
-              prePinchSample.origin,
-              prePinchSample.direction,
-            )
-          : _input.ray;
+      final pickRay = _input.ray;
       final activeHandWorld =
           handWorldFor(ControllerHand.right) ??
           handWorldFor(ControllerHand.left);
@@ -1749,7 +2283,21 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
             _pickInputNode(pickRay),
         canGrabNode: view.pinchGrabFilter,
         resolveGrabTarget: view.resolvePinchGrabTarget,
-        suppressNewGrab: indexPinchConsumed || airPainting || isBackHoldActive,
+        suppressNewGrab:
+            indexPinchConsumed ||
+            airPainting ||
+            (handShortcut && !_pinchTapAndTypeDetector.isDragging(ControllerHand.left) &&
+                !_pinchTapAndTypeDetector.isDragging(ControllerHand.right)) ||
+            isBackHoldActive ||
+            (_pointingRight != null &&
+                (_laserPinchStart == null ||
+                    timeSeconds - _laserPinchStart! <=
+                        _pinchTapAndTypeDetector.tapMaxDurationSeconds)) ||
+            (_handLaser?.ownsWidgetPinch(true) == true &&
+                rightHand?.isPrimaryPinching == true) ||
+            (_handLaser?.ownsWidgetPinch(false) == true &&
+                leftHand?.isPrimaryPinching == true) ||
+            remotePhoneOwnsPointer,
       );
       if (grabUpdate != null) {
         if (grabUpdate.phase == VrPinchGrabPhase.start &&
@@ -1795,6 +2343,17 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   }
 
   Node? _pickInputNode(vm.Ray ray) {
+    if (_worldPanel.isOpen) {
+      final hit = _worldPanel.hitTest(ray);
+      if (hit != null) {
+        _pointerDistance = hit.distance;
+        return _worldPanel.node;
+      }
+      if (_worldPanel.isModal) {
+        _pointerDistance = 1.8;
+        return null;
+      }
+    }
     final homeCenter = _worldHomeCenter;
     var aimingAtHome = false;
     if (view.showHomeControl &&
@@ -1855,6 +2414,11 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   }
 
   void _activateGazeNode(Node node) {
+    if (identical(node, _worldPanel.node)) {
+      _worldPanel.activateRay(_input.ray);
+      return;
+    }
+    if (_worldPanel.isModal) return;
     if (node.name == _worldHomeNodeName) {
       if (view.showHomeControl) {
         _worldHomeButton?.onSelect(_worldHomeNodeName);
@@ -1962,35 +2526,24 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   }
 
   void _reduceQuality() {
-    final preset = _preset;
-    if (!mounted || !view.dynamicScaling || preset == null) return;
-    if (preset.tier == VrQualityTier.low) {
-      StereoSceneView.onGlobalQualityStepDown?.call(preset);
-      return;
+    final quality = _adaptiveQuality;
+    if (!mounted || !view.dynamicScaling || quality == null) return;
+    final previous = quality.current;
+    quality.reduce();
+    if (quality.current != previous) {
+      setState(() => _applyPreset(quality.current));
     }
-    final next = preset.stepDown;
-    setState(() => _applyPreset(next));
-    StereoSceneView.onGlobalQualityStepDown?.call(next);
+    StereoSceneView.onGlobalQualityStepDown?.call(quality.current);
   }
 
   void _recoverQuality() {
-    final current = _preset;
-    final requested = _requestedPreset;
-    if (!mounted ||
-        !view.dynamicScaling ||
-        current == null ||
-        requested == null ||
-        current.tier.index >= requested.tier.index) {
-      return;
+    final quality = _adaptiveQuality;
+    if (!mounted || !view.dynamicScaling || quality == null) return;
+    final previous = quality.current;
+    quality.recover();
+    if (quality.current != previous) {
+      setState(() => _applyPreset(quality.current));
     }
-    final nextTier = current.tier.index + 1;
-    // Descending from the ceiling preserves every custom budget. Returning
-    // to the requested tier restores the exact object supplied by the host.
-    var next = requested;
-    while (next.tier.index > nextTier) {
-      next = next.stepDown;
-    }
-    setState(() => _applyPreset(next));
   }
 
   @override
@@ -2000,14 +2553,11 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     final isHandheldMono = vrHandheldConsoleMode.value;
     final gfxSettings = VrGraphicsComfortSettings.instance;
     if (_preset == null) {
-      final seeded = VrDevicePerformanceScope.initialPresetOf(
+      _basePreset = VrDevicePerformanceScope.initialPresetOf(
         context,
         explicitQuality: view.quality,
       );
-      _requestedPreset = seeded;
-      _applyPreset(
-        gfxSettings.resolvePreset(seeded, isHandheldMono: isHandheldMono),
-      );
+      _syncQualityPreference();
     }
     final preset = _preset!;
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -2019,6 +2569,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         ? sgsrConfig.internalRenderScale
         : 1.0;
 
+    final eyeDensity = dpr * preset.pixelRatioScale * activeSgsrScale;
+    final canSupersample = preset.tier == VrQualityTier.high || preset.tier == VrQualityTier.ultra;
     // Keep one stable SceneView and ticker even when the experiment is toggled.
     final scene = LayoutBuilder(
       builder: (context, constraints) => SceneView(
@@ -2029,6 +2581,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           }
           final eyes = _rig.buildStereoViews();
           if (constraints.biggest.isEmpty) return eyes;
+          _worldPanel.updateViewport(constraints.biggest, eyeDensity,
+              supersample: canSupersample);
           final baseOpticalCenters = [
             Offset(0.5 + _rig.stereoImageInset / 2, 0.5),
             Offset(0.5 - _rig.stereoImageInset / 2, 0.5),
@@ -2065,12 +2619,18 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
                 (conv != null && conv.isFinite && conv > 0.05)
                 ? (_rig.ipd * 0.5 / conv)
                 : 0.0;
-            return VrFixedFoveation.cropStereoViewsToActiveLens(
+            final cropped = VrFixedFoveation.cropStereoViewsToActiveLens(
               eyes,
               viewportSize: constraints.biggest,
               widthFraction: effW,
               heightFraction: effH,
-              inheritedRenderScale: view.scene.renderScale,
+              inheritedRenderScale: _stableTurnTargets
+                  ? _predictiveCuller.stableTurnRenderScale(
+                      inheritedRenderScale: view.scene.renderScale,
+                      lensWidth: baseW,
+                      lensHeight: baseH,
+                    )
+                  : view.scene.renderScale,
               centers: opticalCenters,
               cullingPlanesBuilder: (eyeIndex, cropRect, fullEyeAspect) =>
                   VrPredictiveMotionCuller.buildPredictiveEyeCullingPlanes(
@@ -2087,16 +2647,24 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
                     dynamicFarCullMeters: cullState.dynamicFarCullMeters,
                   ),
             );
+            if (cropped.length == 2) {
+              _worldPanel.updateViewport(constraints.biggest, eyeDensity,
+                  left: cropped.first.viewport, right: cropped.last.viewport,
+                  supersample: canSupersample);
+            }
+            return cropped;
           }
           return eyes;
         },
-        pixelRatio: dpr * preset.pixelRatioScale * activeSgsrScale,
+        pixelRatio: eyeDensity,
         onTick: _tick,
       ),
     );
 
     final effectiveGaze = view.gazeEnabled || _systemGazeEnabled;
+    final canShowHandLaser = _handBridge != null;
     final baseStereoTree = VrLensWarpPostProcess(
+      onFilterActiveChanged: (value) => _lensWarpActive = value,
       enabled: !isHandheldMono,
       profile: _viewerProfile,
       stereoImageInsetOverride: view.stereoImageInset,
@@ -2105,6 +2673,15 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         // and its captured native children must survive presentation changes.
         scene: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          // A user holding the phone can still reach spatial settings when
+          // neither optical input nor a second controller is available.
+          onLongPress: isHandheldMono || vrOnHandIndexHoldCommit == null
+              ? null
+              : () {
+                  if (!_worldPanel.isModal) {
+                    vrOnHandIndexHoldCommit?.call(ControllerHand.left, context);
+                  }
+                },
           onPanUpdate: view.touchFallback
               ? (d) => _headTracker.applyTouchDelta(d.delta.dx, d.delta.dy)
               : null,
@@ -2145,7 +2722,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
               )
             : null,
         reticle:
-            (view.showReticle && effectiveGaze) ||
+            canShowHandLaser ||
+                (view.showReticle && effectiveGaze) ||
                 (view.showAlignmentDivider && !isHandheldMono) ||
                 view.zenithRecenter
             ? RepaintBoundary(
@@ -2160,7 +2738,13 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
                       stereoImageInset: _rig.stereoImageInset,
                       pointerRepaint: _pointerRepaint,
                       pointerPosition: _readPointerPosition,
-                      isGazeSuppressed: _readGazeSuppressed,
+                      handLaserStart: () =>
+                          _input.state.pointerSource ==
+                                  VrInputSource.cameraHand &&
+                              _handLaser?.cameraProjection == null
+                          ? _worldLaserStart
+                          : null,
+                      isGazeSuppressed: _hideManualReticle,
                       rig: _rig,
                     ),
                   ),
@@ -2177,6 +2761,29 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         fit: StackFit.expand,
         children: [
           baseStereoTree,
+          if (!isHandheldMono)
+            ValueListenableBuilder<int>(
+              valueListenable: VrWorldPanelHost.visibilityRevision,
+              builder: (context, _, _) {
+                if (!_worldPanel.isModal) return const SizedBox.shrink();
+                return LayoutBuilder(
+                  builder: (_, constraints) => GestureDetector(
+                    key: const ValueKey('vr_world_panel_touch'),
+                    excludeFromSemantics: true,
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (_) => _screenTapPanel = _worldPanel.node,
+                    onTapCancel: () => _screenTapPanel = null,
+                    onTapUp: (details) {
+                      final samePanel = identical(_screenTapPanel, _worldPanel.node);
+                      _screenTapPanel = null;
+                      if (samePanel) {
+                        _worldPanel.tapViewport(details.localPosition, constraints.biggest);
+                      }
+                    },
+                  ),
+                );
+              },
+            ),
           if (!isHandheldMono && gfxSettings.comfortVignetteEnabled)
             IgnorePointer(
               child: ValueListenableBuilder<double>(
@@ -2310,6 +2917,7 @@ class _ReticlePainter extends CustomPainter {
     required this.stereoImageInset,
     required Listenable pointerRepaint,
     required this.pointerPosition,
+    required this.handLaserStart,
     required this.isGazeSuppressed,
     required this.rig,
   }) : super(
@@ -2323,6 +2931,7 @@ class _ReticlePainter extends CustomPainter {
   final bool mono;
   final double stereoImageInset;
   final vm.Vector3? Function() pointerPosition;
+  final vm.Vector3? Function() handLaserStart;
   final bool Function() isGazeSuppressed;
   final StereoHeadRig rig;
 
@@ -2401,6 +3010,10 @@ class _ReticlePainter extends CustomPainter {
     // 2. Stereoscopic or Mono Gaze Reticles
     final pointer = pointerPosition();
     final pointing = pointer != null;
+    final start = handLaserStart();
+    if (pointer != null && start != null) {
+      paintVrWorldHandLaser(canvas, size, rig, start, pointer, mono: mono);
+    }
     if (showReticle && (pointing || !isGazeSuppressed())) {
       final ring = Paint()
         ..color = (pointing ? Colors.cyanAccent : Colors.white).withValues(

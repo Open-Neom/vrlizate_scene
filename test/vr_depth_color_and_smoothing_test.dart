@@ -5,7 +5,7 @@ import 'package:vrlizate_scene/vrlizate_scene.dart';
 
 void main() {
   group('VrDepthColorPalette — SDK Depth Perception Coloring', () {
-    test('maps near, optimal eMudra reach, mid, and far distances to distinct colors', () {
+    test('maps near, optimal vMudra reach, mid, and far distances to distinct colors', () {
       final near = VrDepthColorPalette.colorForDistanceMeters(0.22);
       final reach = VrDepthColorPalette.colorForDistanceMeters(0.52);
       final mid = VrDepthColorPalette.colorForDistanceMeters(1.25);

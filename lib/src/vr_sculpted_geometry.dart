@@ -156,6 +156,82 @@ abstract final class VrSculptedGeometry {
     );
   }
 
+  /// Worn stepping stone centred at the origin. The tread lies in XZ, so
+  /// thin stones keep their full outline without relying on an XY fillet.
+  /// Three deterministic profiles share the same cache across both eyes.
+  static MeshGeometry steppingStone(vm.Vector3 size, {int variant = 0}) =>
+      _cached(
+        ('steppingStone', size.x, size.y, size.z, variant % 3),
+        () => steppingStoneArrays(size, variant: variant),
+      );
+
+  static VrSculptedArrays steppingStoneArrays(vm.Vector3 size, {int variant = 0}) {
+    if (!size.length2.isFinite || size.x <= 0 || size.y <= 0 || size.z <= 0) {
+      throw ArgumentError.value(size, 'size', 'Expected finite positive extents');
+    }
+    const sides = 16;
+    const count = 2 + sides * 4;
+    final positions = Float32List(count * 3);
+    final normals = Float32List(count * 3);
+    final uv = Float32List(count * 2);
+    final indices = <int>[];
+    final phase = (variant % 3) * 1.73;
+    final half = size * .5;
+
+    void vertex(int i, vm.Vector3 p, vm.Vector3 n, double u, double v) {
+      p.copyIntoArray(positions, i * 3);
+      n.copyIntoArray(normals, i * 3);
+      uv[i * 2] = u;
+      uv[i * 2 + 1] = v;
+    }
+
+    final up = vm.Vector3(0, 1, 0);
+    final down = -up;
+    vertex(0, vm.Vector3(0, half.y, 0), up, .5, .5);
+    vertex(1, vm.Vector3(0, -half.y, 0), down, .5, .5);
+    for (var i = 0; i < sides; i++) {
+      final a = 2 * math.pi * i / sides;
+      final x = math.sin(a), z = math.cos(a);
+      // Preserve cardinal extents. Vary the erosion and shoulder height
+      // independently, without displacing the walking surface or the sole.
+      final wear = .5 + .3 * math.sin(3 * a + phase) +
+          .2 * math.cos(5 * a - phase);
+      final radius = i % 4 == 0 ? 1.0 : 1 - .16 * wear;
+      final edge = vm.Vector3(x * half.x * radius, 0, z * half.z * radius);
+      final rim = (edge * (.96 - .04 * wear))..y = half.y;
+      final shoulder = edge.clone()..y = half.y * (.28 + .3 * wear);
+      final sole = (edge * .94)..y = -half.y;
+      final out = vm.Vector3(x / half.x, 0, z / half.z)..normalize();
+      final j = 2 + i * 4;
+      final k = 2 + (i + 1) % sides * 4;
+      // Continuous top-down UVs. Reserve a narrow outer strip for the sides
+      // so the normal map never folds back under the irregular bevel.
+      final u = .44 * rim.x / half.x, v = .44 * rim.z / half.z;
+      vertex(j, rim, up, .5 + u, .5 + v);
+      vertex(j + 1, shoulder, out, .5 + .47 * x, .5 + .47 * z);
+      vertex(j + 2, sole, out, .5 + .5 * x, .5 + .5 * z);
+      vertex(j + 3, sole, down, .5 + u, .5 + v);
+      indices.addAll([
+        0, j, k,
+        j, j + 1, k, k, j + 1, k + 1,
+        j + 1, j + 2, k + 1, k + 1, j + 2, k + 2,
+        1, k + 3, j + 3,
+      ]);
+    }
+    return VrSculptedArrays(
+      positions: positions,
+      normals: normals,
+      texCoords: uv,
+      tangents: VrMeshTangents.compute(
+        positions: positions,
+        normals: normals,
+        texCoords: uv,
+        indices: indices,
+      ),
+      indices: List<int>.unmodifiable(indices),
+    );
+  }
+
   /// Smooth vertical capsule centered at `(0, 0, 0)` with total [height] and
   /// cylinder/cap [radius].
   static MeshGeometry capsule({

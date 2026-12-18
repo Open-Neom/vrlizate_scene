@@ -99,15 +99,15 @@ class SimulatedHandVisuals {
 
   void _setSideVisible(int side, bool visible) {
     final base = side * 7;
+    if (_nodes[base].visible == visible) return;
     for (var i = 0; i < 7; i++) {
       _nodes[base + i].visible = visible;
     }
   }
 
   void _setAllVisible(bool visible) {
-    for (final node in _nodes) {
-      node.visible = visible;
-    }
+    _setSideVisible(0, visible);
+    _setSideVisible(1, visible);
   }
 
   void update(
@@ -115,9 +115,10 @@ class SimulatedHandVisuals {
     vm.Quaternion orientation,
     double seconds, {
     VrTrackedHandsSnapshot? trackedHands,
+    bool handOverlayActive = false,
   }) {
     final hasLive = trackedHands != null && trackedHands.hasTrackedHand;
-    if (!hasLive && hideWhenUntracked) {
+    if (!hasLive && (hideWhenUntracked || handOverlayActive)) {
       _setAllVisible(false);
       _smoothedRelBySide[0] = null;
       _smoothedRelBySide[1] = null;
@@ -134,7 +135,10 @@ class SimulatedHandVisuals {
       final sample = side == 0 ? trackedHands?.right : trackedHands?.left;
       final isTracked = sample != null && sample.isTracked;
 
-      if (hideWhenUntracked && !isTracked) {
+      // The contour pass owns camera hands. A coarse position-only Faro
+      // sample still needs its spatial proxy, but never an invented partner.
+      if ((!isTracked && (hideWhenUntracked || handOverlayActive)) ||
+          (handOverlayActive && isTracked && sample.has21Landmarks)) {
         _setSideVisible(side, false);
         _smoothedRelBySide[side] = null;
         continue;

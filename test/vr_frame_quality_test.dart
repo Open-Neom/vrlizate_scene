@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vrlizate_scene/src/quality_preset.dart';
 import 'package:vrlizate_scene/src/vr_frame_quality.dart';
 
 class _TimingBinding extends AutomatedTestWidgetsFlutterBinding {
@@ -272,6 +273,47 @@ void main() {
     expect(reads, 1);
     expect(pressure, 1, reason: 'Only the replacement read may reduce quality');
     monitor.dispose();
+  });
+
+  testWidgets('30 cool seconds cannot raise quality above a manual preset', (
+    tester,
+  ) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final quality = VrAdaptiveQuality(VrQualityPreset.high);
+    var status = 3;
+    var recoveries = 0;
+    int clock() => binding.clock.now().microsecondsSinceEpoch;
+    final monitor = VrFrameQualityMonitor(
+      policy: VrFrameQualityPolicy(targetRefreshRateHz: 120, windowFrames: 2),
+      binding: binding,
+      clockMicroseconds: clock,
+      readThermalStatus: () async => status,
+      onPressure: quality.reduce,
+      onRecovery: () {
+        recoveries++;
+        quality.recover();
+      },
+    )..setActive(true);
+    try {
+      await tester.pump(Duration.zero);
+      expect(quality.current, same(VrQualityPreset.medium));
+      quality.updatePreference(VrQualityPreset.low, dynamicScaling: true);
+      monitor.resetThermalEvidence();
+      status = 0;
+      await tester.pump(const Duration(seconds: 10)); // first cool reading
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 9));
+        binding.report([
+          _timing(raster: 1000, finish: clock() - 10000),
+          _timing(raster: 1000, finish: clock()),
+        ]);
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(recoveries, 1);
+      expect(quality.current, same(VrQualityPreset.low));
+    } finally {
+      monitor.dispose();
+    }
   });
 
   testWidgets('recovery needs fresh cool polls and current 120 Hz headroom', (

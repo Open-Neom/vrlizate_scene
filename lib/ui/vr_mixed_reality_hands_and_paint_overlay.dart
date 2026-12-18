@@ -5,21 +5,25 @@ import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart'
     show
         ControllerHand,
-        VrHandPosture,
         VrPinchFinger,
         VrSwimLocomotionUpdate,
         VrSwimPhase;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart'
     show VrAvatarAppearance, VrAvatarSpecies;
 import 'package:vrlizate_mudras/vrlizate_mudras.dart'
-    show VrMudraFrameState, VrMudraWalkMode;
+    show VrMudraFrameState;
 
 import '../domain/services/vr_room_boundary_guardian.dart';
 import '../domain/services/vr_spatial_surface_snap.dart';
 import '../src/vr_spatial_tracking.dart';
+import '../src/vr_hand_camera_projection.dart';
+import '../src/vr_hand_laser.dart';
+import '../src/stereo_head_rig.dart' show StereoEye;
 import '../utils/constants/vr_scene_constants.dart';
 import 'vr_hand_hold_visual_state.dart';
+import 'vr_mudra_cue.dart';
 import 'vr_hand_widget_pinch_dispatcher.dart';
+import 'vr_hand_menu_cursor_overlay.dart';
 
 /// A 3D air-paint ribbon stroke anchored in head-local or room space,
 /// projected stereoscopically over both the virtual scene and live camera
@@ -187,10 +191,9 @@ class VrHandVisualStyle {
 
 /// Stereoscopic & monoscopic Mixed-Reality overlay rendered **above** both
 /// virtual scenes and live camera passthrough so the user sees:
-/// 1. Their live tracked **Left & Right volumetric avatar-personalized hands**
-///    (`VrTrackedHandsSnapshot` + [VrHandVisualStyle]) with sculpted palms,
-///    wrist sleeves, 5 sharply distinguishable tapered fingers, and stereo
-///    depth parallax (`±IPD/2`).
+/// 1. Tracked hands with a translucent outline during vMudras and live
+///    passthrough. VR uses per-eye parallax; the camera outline follows the
+///    displayed image. Other VR interactions use the avatar's volumetric hands.
 /// 2. **Universal Pinch Widget/Menu Selection**: when the user pinches with
 ///    their index finger over any Flutter UI widget, HUD button, toggle, or
 ///    menu option, [VrHandWidgetPinchDispatcher] converts it into a clean
@@ -220,6 +223,7 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
     this.depthGrid,
     this.ipdMeters = VrSceneConstants.defaultIpdMeters,
     this.passthroughMix = 0.0,
+    this.cameraProjection,
     this.visorFovBadge,
     this.dualCameraSummary,
     this.showFloatingMrBar = false,
@@ -260,6 +264,9 @@ class VrMixedRealityHandsAndPaintOverlay extends StatefulWidget {
   final VrRoomDepthGrid? depthGrid;
   final double ipdMeters;
   final double passthroughMix;
+
+  /// Registration of local hand observations to the displayed camera preview.
+  final VrHandCameraProjection? cameraProjection;
   final String? visorFovBadge;
   final String? dualCameraSummary;
   final bool showFloatingMrBar;
@@ -294,6 +301,7 @@ class _VrMixedRealityHandsAndPaintOverlayState
     extends State<VrMixedRealityHandsAndPaintOverlay> {
   final GlobalKey _monoOverlayKey = GlobalKey();
   final GlobalKey _leftEyeKey = GlobalKey();
+  final GlobalKey _rightEyeKey = GlobalKey();
   final GlobalKey _stereoRowKey = GlobalKey();
 
   final VrHandWidgetPinchDispatcher _leftPinchDispatcher =
@@ -301,6 +309,47 @@ class _VrMixedRealityHandsAndPaintOverlayState
   final VrHandWidgetPinchDispatcher _rightPinchDispatcher =
       VrHandWidgetPinchDispatcher(pointerDeviceId: 0x56520042);
 
+  int _viewId = 0;
+  ModalRoute<dynamic>? _pageRoute;
+  VrHandMenuCursors? get _menu => VrHandMenuCursors.forView(_viewId);
+
+  VrHandLaserController? _laser;
+  VrHandMenuCursors? _previousMenu;
+  bool _hitWidget(bool right, VrTrackedHandSample hand) {
+    if (!widget.enableWidgetPinchSelection ||
+        widget.airPaintActive || widget.grabbedObjectLabel != null) return false;
+    final point = _resolveGlobalPinchTip(hand, isRight: right);
+    return point != null && _rightPinchDispatcher.hasInteractiveWidgetAt(point, viewId: _viewId);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _viewId = View.of(context).viewId;
+    _pageRoute = ModalRoute.of(context);
+    final laser = VrHandLaserScope.maybeOf(context);
+    if (!identical(laser, _laser)) _detachLaser();
+    _laser = laser;
+    laser?.cameraProjection = widget.cameraProjection;
+    laser?.hitWidget = _hitWidget;
+    laser?.handOverlayActive = true;
+  }
+
+  void _detachLaser() {
+    if (_laser?.hitWidget == _hitWidget) {
+      _laser?.handOverlayActive = false;
+      _laser?.hitWidget = null;
+      _laser?.cameraProjection = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachLaser();
+    super.dispose();
+  }
+
+  final _guide = VrMudraGuide();
   bool _pinchEvalScheduled = false;
   bool _leftHoveringWidget = false;
   bool _rightHoveringWidget = false;
@@ -315,7 +364,10 @@ class _VrMixedRealityHandsAndPaintOverlayState
   @override
   void didUpdateWidget(covariant VrMixedRealityHandsAndPaintOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _laser?.cameraProjection = widget.cameraProjection;
     if (oldWidget.trackedHands != widget.trackedHands ||
+        oldWidget.cameraProjection != widget.cameraProjection ||
+        oldWidget.stereoSplit != widget.stereoSplit ||
         oldWidget.enableWidgetPinchSelection !=
             widget.enableWidgetPinchSelection ||
         oldWidget.airPaintActive != widget.airPaintActive ||
@@ -326,6 +378,12 @@ class _VrMixedRealityHandsAndPaintOverlayState
 
   void _schedulePinchEvaluation() {
     if (_pinchEvalScheduled) return;
+    if (_menu?.accepts(_pageRoute) == false ||
+        (_menu == null && _pageRoute?.isCurrent == false)) {
+      _leftPinchDispatcher.reset();
+      _rightPinchDispatcher.reset();
+      return;
+    }
     if (!widget.enableWidgetPinchSelection) {
       _leftPinchDispatcher.reset();
       _rightPinchDispatcher.reset();
@@ -335,6 +393,17 @@ class _VrMixedRealityHandsAndPaintOverlayState
     if (hands == null || !hands.hasTrackedHand) {
       _leftPinchDispatcher.reset();
       _rightPinchDispatcher.reset();
+      // Clear the route-above cursor after layout, even while the 3D scene is paused.
+      final menu = _menu;
+      if (menu != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !identical(menu, _menu) || widget.trackedHands?.hasTrackedHand == true) return;
+          menu.clear(false);
+          menu.clear(true);
+          _laser?.observePinch(false, null);
+          _laser?.observePinch(true, null);
+        });
+      }
       if (_leftHoveringWidget || _rightHoveringWidget) {
         _leftHoveringWidget = false;
         _rightHoveringWidget = false;
@@ -349,8 +418,75 @@ class _VrMixedRealityHandsAndPaintOverlayState
     });
   }
 
-  Offset? _resolveGlobalPinchTip(VrTrackedHandSample hand) {
-    final tipRel = hand.pinchTipHeadRelativeMeters;
+  Offset? _menuEyeTip(VrTrackedHandSample hand, bool right, GlobalKey key, StereoEye? eye) {
+    final box = key.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return null;
+    final camera = widget.cameraProjection;
+    final local = camera != null
+        ? camera.projectPinch(isRight:right,viewport:box.size, finger: hand.primaryPinchFinger)
+        : VrMixedRealityHandsAndPaintOverlay.projectHeadRelativeToEye(
+          hand.primaryPinchTipHeadRelativeMeters, box.size,
+          eyeOffsetMeters:eye == null ? 0 : (eye == StereoEye.left ? -.5 : .5) * widget.ipdMeters);
+    return local != null && (Offset.zero & box.size).contains(local) ? box.localToGlobal(local) : null;
+  }
+
+  bool _publishMenuHand(VrHandMenuCursors menu, bool right,
+      VrTrackedHandSample hand, int stamp, double strength) {
+    final first = widget.stereoSplit ? _menuEyeTip(hand,right,_leftEyeKey,StereoEye.left) :
+        _menuEyeTip(hand,right,_monoOverlayKey,null);
+    final second = widget.stereoSplit ? _menuEyeTip(hand,right,_rightEyeKey,StereoEye.right) : null;
+    return menu.update(right, stamp, first, second, strength);
+  }
+
+  Offset? _resolveGlobalPinchTip(
+    VrTrackedHandSample hand, {
+    required bool isRight,
+  }) {
+    final menu = _menu;
+    if (menu != null) {
+      if (!menu.accepts(_pageRoute)) return null;
+      for (final position in menu.positions(isRight).nonNulls) {
+        if (_rightPinchDispatcher.hasInteractiveWidgetAt(position, viewId: _viewId)) return position;
+      }
+      return null;
+    }
+    final laser = _laser;
+    if (laser != null) {
+      final keys = widget.stereoSplit
+          ? [_leftEyeKey, _rightEyeKey]
+          : [_monoOverlayKey];
+      for (final key in keys) {
+        final box = key.currentContext?.findRenderObject() as RenderBox?;
+        if (box == null || !box.hasSize) continue;
+        final eye = widget.stereoSplit
+            ? (key == _leftEyeKey ? StereoEye.left : StereoEye.right)
+            : null;
+        final target = laser.projectTarget(isRight, eye, box.size);
+        if (target == null || !(Offset.zero & box.size).contains(target))
+          continue;
+        final global = box.localToGlobal(target);
+        if (_rightPinchDispatcher.hasInteractiveWidgetAt(global, viewId: _viewId)) return global;
+      }
+    }
+    final camera = widget.cameraProjection;
+    if (camera != null) {
+      // Stereo passthrough duplicates a single texture. Hit-test the two
+      // visible copies at their real panel locations, with the same crop.
+      final keys = widget.stereoSplit
+          ? [_leftEyeKey, _rightEyeKey]
+          : [_monoOverlayKey];
+      for (final key in keys) {
+        final box = key.currentContext?.findRenderObject() as RenderBox?;
+        if (box == null || !box.hasSize) continue;
+        final tip = camera.projectPinch(isRight: isRight, viewport: box.size, finger: hand.primaryPinchFinger);
+        if (tip == null || !(Offset.zero & box.size).contains(tip)) continue;
+        final global = box.localToGlobal(tip);
+        if (_rightPinchDispatcher.hasInteractiveWidgetAt(global, viewId: _viewId)) return global;
+      }
+      return null;
+    }
+
+    final tipRel = hand.primaryPinchTipHeadRelativeMeters;
     if (!widget.stereoSplit) {
       final box =
           _monoOverlayKey.currentContext?.findRenderObject() as RenderBox?;
@@ -362,23 +498,20 @@ class _VrMixedRealityHandsAndPaintOverlayState
       return local == null ? null : box.localToGlobal(local);
     }
 
-    // In stereo split, check left-eye overlay hit first; if no widget sits in
-    // the left half, also support centered full-screen modals/menus via mono
-    // projection across the whole stereo row.
-    final leftBox =
-        _leftEyeKey.currentContext?.findRenderObject() as RenderBox?;
-    if (leftBox != null && leftBox.hasSize && !leftBox.size.isEmpty) {
-      final leftLocal =
-          VrMixedRealityHandsAndPaintOverlay.projectHeadRelativeToEye(
-            tipRel,
-            leftBox.size,
-            eyeOffsetMeters: -widget.ipdMeters * 0.5,
-          );
-      if (leftLocal != null) {
-        final leftGlobal = leftBox.localToGlobal(leftLocal);
-        if (_rightPinchDispatcher.hasInteractiveWidgetAt(leftGlobal)) {
-          return leftGlobal;
-        }
+    // Prefer an actual eye control, then support a full-width modal.
+    for (final eye in StereoEye.values) {
+      final key = eye == StereoEye.left ? _leftEyeKey : _rightEyeKey;
+      final box = key.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize || box.size.isEmpty) continue;
+      final local = VrMixedRealityHandsAndPaintOverlay.projectHeadRelativeToEye(
+        tipRel,
+        box.size,
+        eyeOffsetMeters: (eye == StereoEye.left ? -.5 : .5) * widget.ipdMeters,
+      );
+      if (local == null || !(Offset.zero & box.size).contains(local)) continue;
+      final global = box.localToGlobal(local);
+      if (_rightPinchDispatcher.hasInteractiveWidgetAt(global, viewId: _viewId)) {
+        return global;
       }
     }
     final rowBox =
@@ -395,63 +528,66 @@ class _VrMixedRealityHandsAndPaintOverlayState
   }
 
   void _evaluateHandWidgetPinch() {
-    if (!widget.enableWidgetPinchSelection) return;
-    final hands = widget.trackedHands;
-    if (hands == null || !hands.hasTrackedHand) return;
-
-    final suppressed =
-        widget.airPaintActive || widget.grabbedObjectLabel != null;
-
-    var nextLeftHover = false;
-    var nextRightHover = false;
-    var tappedAny = false;
-
-    final left = hands.left;
-    if (left != null && left.isTracked) {
-      final globalTip = _resolveGlobalPinchTip(left);
-      if (globalTip != null && !suppressed) {
-        nextLeftHover = _leftPinchDispatcher.hasInteractiveWidgetAt(globalTip);
-      }
-      if (_leftPinchDispatcher.updatePinch(
-        isPinching: left.isIndexPinching,
-        globalPosition: globalTip,
-        suppressed: suppressed,
-      )) {
-        tappedAny = true;
-        _lastWidgetPinchTapAt = DateTime.now();
-        if (globalTip != null) widget.onWidgetPinchTap?.call(globalTip);
-      }
-    } else {
+    final menu = _menu;
+    final blockedRoute = menu?.accepts(_pageRoute) == false ||
+        (menu == null && _pageRoute?.isCurrent == false);
+    if (!identical(menu, _previousMenu) || blockedRoute) {
       _leftPinchDispatcher.reset();
-    }
-
-    final right = hands.right;
-    if (right != null && right.isTracked) {
-      final globalTip = _resolveGlobalPinchTip(right);
-      if (globalTip != null && !suppressed) {
-        nextRightHover = _rightPinchDispatcher.hasInteractiveWidgetAt(
-          globalTip,
-        );
-      }
-      if (_rightPinchDispatcher.updatePinch(
-        isPinching: right.isIndexPinching,
-        globalPosition: globalTip,
-        suppressed: suppressed,
-      )) {
-        tappedAny = true;
-        _lastWidgetPinchTapAt = DateTime.now();
-        if (globalTip != null) widget.onWidgetPinchTap?.call(globalTip);
-      }
-    } else {
       _rightPinchDispatcher.reset();
+      _previousMenu = menu;
+    }
+    if (_laser?.worldPanelActive == true) {
+      _leftPinchDispatcher.reset();
+      _rightPinchDispatcher.reset();
+      return;
+    }
+    if (!widget.enableWidgetPinchSelection || blockedRoute) return;
+    final hands = widget.trackedHands;
+    if (hands == null || !hands.hasTrackedHand) {
+      _leftPinchDispatcher.reset();
+      _rightPinchDispatcher.reset();
+      _laser?.observePinch(false, null);
+      _laser?.observePinch(true, null);
+      return;
+    }
+    final occupied = widget.airPaintActive || widget.grabbedObjectLabel != null;
+    bool tapped = false;
+    bool evaluate(bool right, VrTrackedHandSample? hand, VrHandWidgetPinchDispatcher pointer) {
+      final stamp = hand?.holdCaptureTimestampMicros ?? hand?.captureTimestampMicros ?? hands.timestampMicros;
+      final strength = hand?.primaryPinchStrength;
+      final age = hands.timestampMicros - stamp;
+      if (occupied || hand == null || !hand.isTracked || strength == null || !strength.isFinite || stamp < 0 ||
+          age < 0 || age >= 250000 || _laser?.registered(right) == false) {
+        pointer.reset();
+        menu?.clear(right);
+        _laser?.observePinch(right, null);
+        return false;
+      }
+      final menuDown = menu == null ? null : _publishMenuHand(menu, right, hand, stamp, strength);
+      final down = menuDown ?? pointer.indexDown(strength);
+      _laser?.observePinch(right, hand, downOverride: down);
+      final tip = _resolveGlobalPinchTip(hand, isRight: right);
+      final hovering = tip != null && pointer.hasInteractiveWidgetAt(tip, viewId: _viewId);
+      if (pointer.updatePinch(
+        isPinching: down,
+        globalPosition: tip,
+        viewId: _viewId,
+        captureTimestampMicros: stamp,
+      )) {
+        tapped = true;
+        _lastWidgetPinchTapAt = DateTime.now();
+        widget.onWidgetPinchTap?.call(tip!);
+      }
+      return hovering;
     }
 
-    if (tappedAny ||
-        nextLeftHover != _leftHoveringWidget ||
-        nextRightHover != _rightHoveringWidget) {
+    final leftHover = evaluate(false, hands.left, _leftPinchDispatcher);
+    final rightHover = evaluate(true, hands.right, _rightPinchDispatcher);
+    if (mounted && (tapped || leftHover != _leftHoveringWidget ||
+        rightHover != _rightHoveringWidget)) {
       setState(() {
-        _leftHoveringWidget = nextLeftHover;
-        _rightHoveringWidget = nextRightHover;
+        _leftHoveringWidget = leftHover;
+        _rightHoveringWidget = rightHover;
       });
     }
   }
@@ -468,28 +604,20 @@ class _VrMixedRealityHandsAndPaintOverlayState
         hasBoundary ||
         widget.airPaintActive ||
         widget.showFloatingMrBar;
+    final mudra = widget.mudraState ?? vrActiveMudraState.value;
+    final swim = widget.swimState ?? vrActiveSwimState.value;
+    final grabbed = widget.grabbedObjectLabel ?? vrActiveGrabbedObjectLabel.value;
+    final cue = _guide.update(
+      hands: widget.trackedHands,
+      state: mudra,
+      hold: widget.handHoldState ?? vrActiveHandHoldHud.value,
+      busy: widget.airPaintActive || grabbed != null || swim.isActive ||
+          hasBoundary || _laser?.worldPanelActive == true,
+      swapped: vrSharedMudraEngine.registry.handednessSwapped,
+    );
     if (!showAny) return const SizedBox.shrink();
 
-    final baseHandStyle =
-        widget.handStyle ?? VrHandVisualStyle.defaultHuman;
-    // In live AR camera passthrough (passthroughMix >= 0.35), transition the
-    // virtual hand overlay into a translucent AR rim/contour silhouette so the
-    // user's real physical hands remain natural while keeping pinch/mudra cues.
-    final arBlend = ((widget.passthroughMix - 0.35) / 0.45).clamp(0.0, 1.0);
-    final effectiveHandStyle = arBlend > 0.01
-        ? VrHandVisualStyle(
-            baseFill: baseHandStyle.baseFill,
-            shadowFill: baseHandStyle.shadowFill,
-            highlightFill: baseHandStyle.highlightFill,
-            cuffColor: baseHandStyle.cuffColor,
-            accentColor: baseHandStyle.accentColor,
-            nailTipColor: baseHandStyle.nailTipColor,
-            roboticJoints: baseHandStyle.roboticJoints,
-            translucentEnergy: true,
-            opacity:
-                baseHandStyle.opacity * (1.0 - arBlend) + 0.22 * arBlend,
-          )
-        : baseHandStyle;
+    final baseHandStyle = widget.handStyle ?? VrHandVisualStyle.defaultHuman;
     final recentTapActive =
         _lastWidgetPinchTapAt != null &&
         DateTime.now().difference(_lastWidgetPinchTapAt!) <
@@ -500,15 +628,28 @@ class _VrMixedRealityHandsAndPaintOverlayState
       required bool interactive,
       Key? eyeKey,
     }) {
+      final laser = _laser;
+      final camera = widget.cameraProjection;
       return Stack(
         key: eyeKey,
         fit: StackFit.expand,
         children: [
+          if (laser != null && camera != null)
+            IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: VrOpticalHandLaserPainter(laser, camera,
+                      eyeOffsetMeters == 0 ? null : (eyeOffsetMeters < 0 ? StereoEye.left : StereoEye.right)),
+                ),
+              ),
+            ),
           IgnorePointer(
             child: CustomPaint(
               painter: _VrMixedRealityHandsPainter(
                 trackedHands: widget.trackedHands,
-                handStyle: effectiveHandStyle,
+                handStyle: baseHandStyle,
+                cameraProjection: widget.cameraProjection,
+                passthroughMix: widget.passthroughMix,
                 strokes: widget.airPaintStrokes,
                 paintRevision: widget.paintRevision,
                 boundaryState: widget.boundaryState,
@@ -516,13 +657,10 @@ class _VrMixedRealityHandsAndPaintOverlayState
                 eyeOffsetMeters: eyeOffsetMeters,
                 activePaintColor: widget.activePaintColor,
                 airPaintActive: widget.airPaintActive,
-                grabbedObjectLabel:
-                    widget.grabbedObjectLabel ??
-                    vrActiveGrabbedObjectLabel.value,
-                handHoldState: widget.handHoldState ?? vrActiveHandHoldHud.value,
-                swimState: widget.swimState ?? vrActiveSwimState.value,
-                mudraState: widget.mudraState ?? vrActiveMudraState.value,
-                dualCameraSummary: widget.dualCameraSummary,
+                grabbedObjectLabel: grabbed,
+                cue: cue,
+                swimState: swim,
+                mudraState: mudra,
                 leftHoveringWidget: _leftHoveringWidget,
                 rightHoveringWidget: _rightHoveringWidget,
                 widgetTapFlash: recentTapActive,
@@ -558,7 +696,11 @@ class _VrMixedRealityHandsAndPaintOverlayState
             ),
           ),
           Expanded(
-            child: buildEye(widget.ipdMeters * 0.5, interactive: false),
+            child: buildEye(
+              widget.ipdMeters * 0.5,
+              interactive: false,
+              eyeKey: _rightEyeKey,
+            ),
           ),
         ],
       );
@@ -712,6 +854,8 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
   const _VrMixedRealityHandsPainter({
     required this.trackedHands,
     required this.handStyle,
+    required this.cameraProjection,
+    required this.passthroughMix,
     required this.strokes,
     required this.paintRevision,
     required this.boundaryState,
@@ -720,10 +864,9 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     required this.activePaintColor,
     required this.airPaintActive,
     required this.grabbedObjectLabel,
-    required this.handHoldState,
+    required this.cue,
     required this.swimState,
     required this.mudraState,
-    required this.dualCameraSummary,
     required this.leftHoveringWidget,
     required this.rightHoveringWidget,
     required this.widgetTapFlash,
@@ -731,6 +874,8 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
 
   final VrTrackedHandsSnapshot? trackedHands;
   final VrHandVisualStyle handStyle;
+  final VrHandCameraProjection? cameraProjection;
+  final double passthroughMix;
   final List<VrAirPaintStroke> strokes;
   final int paintRevision;
   final VrRoomBoundaryState? boundaryState;
@@ -739,16 +884,15 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
   final Color activePaintColor;
   final bool airPaintActive;
   final String? grabbedObjectLabel;
-  final VrHandHoldVisualState handHoldState;
+  final VrMudraCue? cue;
   final VrSwimLocomotionUpdate swimState;
   final VrMudraFrameState mudraState;
-  final String? dualCameraSummary;
   final bool leftHoveringWidget;
   final bool rightHoveringWidget;
   final bool widgetTapFlash;
 
   static const List<List<int>> _fingerChains = <List<int>>[
-    [1, 2, 3, 4], // Thumb
+    [2, 3, 4], // Thumb MCP, IP and tip. The CMC belongs to the palm.
     [5, 6, 7, 8], // Index
     [9, 10, 11, 12], // Middle
     [13, 14, 15, 16], // Ring
@@ -773,6 +917,51 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         size,
         eyeOffsetMeters: eyeOffsetMeters,
       );
+
+  bool _showContour(VrTrackedHandSample hand) =>
+      (eyeOffsetMeters != 0 && hand.has21Landmarks) ||
+      cameraProjection != null ||
+      passthroughMix > 0.01 ||
+      mudraState.isArmed ||
+      mudraState.gate.holdProgress > 0;
+
+  Offset? _projectPalm(
+    VrTrackedHandSample sample,
+    Size size, {
+    required bool isRight,
+  }) {
+    final camera = cameraProjection;
+    return camera == null
+        ? _project(sample.headRelativeMeters, size)
+        : camera.projectPalm(isRight: isRight, viewport: size);
+  }
+
+  List<Offset>? _contourPoints(
+    VrTrackedHandSample sample,
+    Size size, {
+    required bool isRight,
+    required Offset? palmAnchor,
+    required double scale,
+  }) {
+    final List<Offset>? points;
+    if (cameraProjection != null || passthroughMix > 0.01) {
+      points = cameraProjection?.projectHand(isRight: isRight, viewport: size);
+    } else {
+      if (palmAnchor == null || !sample.has21Landmarks) return null;
+      points = _resolveLandmarks21(
+        sample,
+        palmAnchor,
+        15.5 * scale,
+        isRight: isRight,
+      );
+    }
+    // Reject malformed observations before building any stroke or silhouette.
+    if (points == null || points.length != 21) return null;
+    for (final point in points) {
+      if (!point.isFinite) return null;
+    }
+    return points;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -809,19 +998,28 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     //    (using ARCore-fused palmDepthMeters) as well as behind room furniture.
     final hands = trackedHands;
     final handOccluders = <VrProjectedHandOccluder>[];
-    if (hands != null && hands.hasTrackedHand) {
+    if (strokes.isNotEmpty && hands != null && hands.hasTrackedHand) {
       void addOccluder(VrTrackedHandSample? sample, {required bool isRight}) {
         if (sample == null || !sample.isTracked) return;
         final palm = _project(sample.headRelativeMeters, size);
-        if (palm == null) return;
         final depth = sample.palmDepthMeters.clamp(0.20, 1.80);
-        final palmRadius = (24.0 / depth).clamp(16.0, 44.0);
-        final pts21 = _resolveLandmarks21(
-          sample,
-          palm,
-          palmRadius,
-          isRight: isRight,
-        );
+        final pts21 = _showContour(sample)
+            ? _contourPoints(
+                sample,
+                size,
+                isRight: isRight,
+                palmAnchor: palm,
+                scale: (0.55 / depth).clamp(0.45, 1.65),
+              )
+            : palm == null
+            ? null
+            : _resolveLandmarks21(
+                sample,
+                palm,
+                (24.0 / depth).clamp(16.0, 44.0),
+                isRight: isRight,
+              );
+        if (pts21 == null) return;
         handOccluders.add(
           VrProjectedHandOccluder(
             joints21: pts21
@@ -935,10 +1133,12 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       );
     }
 
-    // 3. Stereoscopic Left & Right volumetric avatar-personalized 3D hands.
+    // 3. Clip tracked hands to their own eye, including partial camera crops.
     if (hands != null && hands.hasTrackedHand) {
+      canvas.save();
+      canvas.clipRect(Offset.zero & size);
       if (hands.left != null && hands.left!.isTracked) {
-        _paintVolumetricHand(
+        _paintHand(
           canvas,
           size,
           hands.left!,
@@ -947,7 +1147,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         );
       }
       if (hands.right != null && hands.right!.isTracked) {
-        _paintVolumetricHand(
+        _paintHand(
           canvas,
           size,
           hands.right!,
@@ -955,6 +1155,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
           hoveringWidget: rightHoveringWidget,
         );
       }
+      canvas.restore();
     }
 
     // 4. Two-hand depth breaststroke ("Nado Espacial 3D") aquatic wake HUD.
@@ -962,21 +1163,9 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       _paintSwimFeedback(canvas, size, hands);
     }
 
-    // 4b. Combinatorial eMudra HUD: Dhyana stacked-hand gate ring, discrete
-    //     eMudra hold ring, Padacara Finger-Walk speed/compass bar & status pill.
-    if (hands != null && hands.hasTrackedHand) {
-      _paintMudraFeedback(canvas, size, hands);
-    }
-
-    // 5. Subtle dual-camera fusion pill whenever Joystick 2D is actively
-    //    contributing hand/gesture calculations alongside the Visor.
-    final summary = dualCameraSummary;
-    if (summary != null &&
-        summary.isNotEmpty &&
-        summary.contains('Joystick') &&
-        hands != null &&
-        hands.hasTrackedHand) {
-      _paintDualCameraMicroBadge(canvas, size, summary);
+    final hint = cue;
+    if (hint != null && hands != null) {
+      _paintMudraCue(canvas, size, hands, hint);
     }
   }
 
@@ -996,8 +1185,8 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         hands?.right != null &&
         hands!.left!.isTracked &&
         hands.right!.isTracked) {
-      final lp = _project(hands.left!.headRelativeMeters, size);
-      final rp = _project(hands.right!.headRelativeMeters, size);
+      final lp = _projectPalm(hands.left!, size, isRight: false);
+      final rp = _projectPalm(hands.right!, size, isRight: true);
       if (lp != null && rp != null) {
         anchor = Offset((lp.dx + rp.dx) * 0.5, (lp.dy + rp.dy) * 0.5);
         // Glowing aquatic wake arc connecting both swimming hands.
@@ -1073,367 +1262,76 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     );
   }
 
-  void _paintMudraFeedback(
+  void _paintMudraCue(
     Canvas canvas,
     Size size,
     VrTrackedHandsSnapshot hands,
+    VrMudraCue hint,
   ) {
-    final gate = mudraState.gate;
-    final walk = mudraState.walk;
-
-    // A. Dhyana Stacked-Hands activation / deactivation golden charging ring.
-    if (gate.holdProgress > 0.03) {
-      Offset center = Offset(size.width * 0.5, size.height * 0.50);
-      if (hands.left?.isTracked == true && hands.right?.isTracked == true) {
-        final lp = _project(hands.left!.headRelativeMeters, size);
-        final rp = _project(hands.right!.headRelativeMeters, size);
-        if (lp != null && rp != null) {
-          center = Offset((lp.dx + rp.dx) * 0.5, (lp.dy + rp.dy) * 0.5);
-        }
+    if (size.width < 96 || size.height < 72) return;
+    Offset? palm(bool right) {
+      final sample = right ? hands.right : hands.left;
+      if (sample == null || !sample.isTracked) return null;
+      final point = _projectPalm(sample, size, isRight: right);
+      if (point == null || !point.isFinite || !(Offset.zero & size).contains(point)) {
+        return null;
       }
-      _paintRadialHudRing(
-        canvas,
-        center: center,
-        radius: 34.0,
-        progress: gate.holdProgress,
-        color: const Color(0xFFFBBF24),
-        label: gate.armed
-            ? '🙌 Pausando eMudras…'
-            : '🙌 Activando eMudras…',
-      );
+      return point;
     }
 
-    // B. Discrete eMudra hold charging ring (Confirm, Passthrough, Recenter, Jump, Menu, Back).
-    final charging = mudraState.chargingRule;
-    if (charging != null && mudraState.chargingProgress > 0.05) {
-      final anchorHand = hands.right?.isTracked == true
-          ? hands.right!
-          : (hands.left?.isTracked == true ? hands.left! : null);
-      final center = anchorHand != null
-          ? (_project(anchorHand.headRelativeMeters, size) ??
-                Offset(size.width * 0.5, size.height * 0.48))
-          : Offset(size.width * 0.5, size.height * 0.48);
-      _paintRadialHudRing(
-        canvas,
-        center: center,
-        radius: 30.0,
-        progress: mudraState.chargingProgress,
-        color: const Color(0xFF34D399),
-        label: '${charging.emoji} ${charging.shortLabelEs}',
-      );
+    final Offset anchor;
+    if (hint.hand == null) {
+      final left = palm(false);
+      final right = palm(true);
+      if (left == null || right == null) return;
+      anchor = (left + right) * .5;
+    } else {
+      final point = palm(hint.hand == ControllerHand.right);
+      if (point == null) return;
+      anchor = point;
     }
-
-    // C. Padacara Finger-Walk / Prana Compass Cruise speed & direction pill.
-    if (mudraState.isArmed && (walk.isMoving || walk.stanceReady)) {
-      final pct = (walk.intensity * 100).round();
-      final text = walk.isMoving
-          ? (walk.mode == VrMudraWalkMode.fistCompassCruise
-                ? '✊🧭 Crucero Brújula · $pct%'
-                : '✌️🚶 Caminata de Dedos · $pct%${walk.hasCompassSteering ? ' · 🧭' : ''}')
-          : '✌️ Mueve índice y medio para caminar';
-      final accent = walk.isMoving
-          ? const Color(0xFF34D399)
-          : const Color(0xFF38BDF8);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.96),
-            fontSize: 10.2,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: size.width * 0.86);
-
-      final pillWidth = math.max(tp.width + 26.0, walk.isMoving ? 156.0 : 120.0);
-      final pillHeight = walk.isMoving ? tp.height + 16.0 : tp.height + 10.0;
-      final pillRect = Rect.fromCenter(
-        center: Offset(size.width * 0.5, size.height * 0.78),
-        width: pillWidth,
-        height: pillHeight,
-      );
-      final rr = RRect.fromRectAndRadius(pillRect, const Radius.circular(14));
-      canvas.drawRRect(rr, Paint()..color = const Color(0xD4061524));
-      canvas.drawRRect(
-        rr,
-        Paint()
-          ..color = accent.withValues(alpha: 0.82)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4,
-      );
-      tp.paint(
-        canvas,
-        Offset(
-          pillRect.center.dx - tp.width * 0.5,
-          pillRect.top + 4.5,
-        ),
-      );
-
-      if (walk.isMoving) {
-        final barWidth = pillWidth - 22.0;
-        final barRect = Rect.fromLTWH(
-          pillRect.left + 11.0,
-          pillRect.bottom - 7.5,
-          barWidth,
-          3.8,
-        );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(barRect, const Radius.circular(2)),
-          Paint()..color = Colors.white12,
-        );
-        final fillW = barWidth * (walk.intensity / 1.15).clamp(0.0, 1.0);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(barRect.left, barRect.top, fillW, barRect.height),
-            const Radius.circular(2),
-          ),
-          Paint()..color = accent,
-        );
-
-        // Directional compass vector arrow above the pill when compass active.
-        if (walk.hasCompassSteering) {
-          final compassCenter = Offset(pillRect.center.dx, pillRect.top - 16.0);
-          final dirX = math.sin(walk.compassAngleRadians);
-          final dirY = -math.cos(walk.compassAngleRadians);
-          final tip = compassCenter + Offset(dirX * 12.0, dirY * 12.0);
-          canvas.drawCircle(
-            compassCenter,
-            11.0,
-            Paint()..color = const Color(0xBB061524),
-          );
-          canvas.drawCircle(
-            compassCenter,
-            11.0,
-            Paint()
-              ..color = accent.withValues(alpha: 0.75)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.2,
-          );
-          canvas.drawLine(
-            compassCenter - Offset(dirX * 4.0, dirY * 4.0),
-            tip,
-            Paint()
-              ..color = accent
-              ..strokeWidth = 2.4
-              ..strokeCap = StrokeCap.round,
-          );
-          canvas.drawCircle(tip, 2.5, Paint()..color = Colors.white);
-        }
-      }
-    }
-
-    // C2. Chakra-Turn Golden Astrolabe Halo ("Girar el Mundo" bimanual Look).
-    final worldTurn = mudraState.worldTurn;
-    if (mudraState.isArmed && worldTurn.active) {
-      final anchorPt = Offset(
-        worldTurn.anchorNormX.clamp(0.10, 0.90) * size.width,
-        worldTurn.anchorNormY.clamp(0.14, 0.86) * size.height,
-      );
-      final currentPt = Offset(
-        worldTurn.currentNormX.clamp(0.06, 0.94) * size.width,
-        worldTurn.currentNormY.clamp(0.08, 0.92) * size.height,
-      );
-      const gold = Color(0xFFFBBF24);
-      canvas.drawCircle(
-        anchorPt,
-        24.0,
-        Paint()
-          ..color = gold.withValues(alpha: 0.16)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.0),
-      );
-      canvas.drawCircle(
-        anchorPt,
-        22.0,
-        Paint()
-          ..color = gold.withValues(alpha: 0.78)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
-      );
-      canvas.drawLine(
-        anchorPt,
-        currentPt,
-        Paint()
-          ..color = gold.withValues(alpha: 0.92)
-          ..strokeWidth = 2.6
-          ..strokeCap = StrokeCap.round,
-      );
-      canvas.drawCircle(currentPt, 5.5, Paint()..color = gold);
-      final deg = (worldTurn.cumulativeYawRadians * 180.0 / math.pi).round();
-      _paintMicroPill(
-        canvas,
-        center: Offset(size.width * 0.5, size.height * 0.78),
-        maxWidth: size.width * 0.86,
-        text: worldTurn.isTurning
-            ? '🌀 Chakra-Turn · Girando Mundo ($deg°)'
-            : '👌🌀 Mueve la otra mano para girar el mundo',
-        borderColor: gold,
-        textColor: const Color(0xFFFEF3C7),
-      );
-    }
-
-    // D. Compact top status micro-pill: live 5-finger signature when armed, or
-    //    unobtrusive stacked-hands arming hint when both hands are visible.
-    final hasDualSummary =
-        dualCameraSummary != null &&
-        dualCameraSummary!.isNotEmpty &&
-        dualCameraSummary!.contains('Joystick');
-    final topY = hasDualSummary ? 44.0 : 22.0;
-
-    if (mudraState.isArmed) {
-      final topoTag = mudraState.topology.isMultiView
-          ? '${mudraState.topology.shortTag} · '
-          : '';
-      final pillText = '🪷 ${topoTag}eMudras ON';
-      _paintMicroPill(
-        canvas,
-        center: Offset(size.width * 0.5, topY),
-        maxWidth: size.width * 0.72,
-        text: pillText,
-        borderColor: mudraState.topology.isMultiView
-            ? const Color(0xFF00E5FF)
-            : const Color(0xFF34D399),
-        textColor: const Color(0xFFD1FAE5),
-      );
-    } else if (!swimState.isActive &&
-        gate.holdProgress <= 0.03 &&
-        hands.left?.isTracked == true &&
-        hands.right?.isTracked == true) {
-      _paintMicroPill(
-        canvas,
-        center: Offset(size.width * 0.5, topY),
-        maxWidth: size.width * 0.78,
-        text: '🪷 Junta ambas manos para activar eMudras',
-        borderColor: const Color(0xFF38BDF8),
-        textColor: const Color(0xFFE0F2FE),
-      );
-    }
-  }
-
-  void _paintRadialHudRing(
-    Canvas canvas, {
-    required Offset center,
-    required double radius,
-    required double progress,
-    required Color color,
-    required String label,
-  }) {
-    final compactRadius = (radius * 0.82).clamp(20.0, 28.0);
-    canvas.drawCircle(
-      center,
-      compactRadius,
-      Paint()..color = const Color(0x4A061524),
-    );
-    canvas.drawCircle(
-      center,
-      compactRadius,
-      Paint()
-        ..color = Colors.white24
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.0,
-    );
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: compactRadius),
-      -math.pi * 0.5,
-      math.pi * 2.0 * progress.clamp(0.0, 1.0),
-      false,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.8
-        ..strokeCap = StrokeCap.round,
-    );
-    final tp = TextPainter(
+    final scale = (size.shortestSide / 360).clamp(.85, 1.45);
+    final text = TextPainter(
       text: TextSpan(
-        text: label,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 9.4,
-          fontWeight: FontWeight.w800,
-          shadows: <Shadow>[Shadow(color: Colors.black87, blurRadius: 4)],
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(
-      canvas,
-      Offset(center.dx - tp.width * 0.5, center.dy + compactRadius + 5.0),
-    );
-  }
-
-  void _paintMicroPill(
-    Canvas canvas, {
-    required Offset center,
-    required double maxWidth,
-    required String text,
-    required Color borderColor,
-    required Color textColor,
-  }) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: text,
+        text: hint.label,
         style: TextStyle(
-          color: textColor,
-          fontSize: 9.0,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.15,
+          color: Colors.white,
+          fontSize: 13 * scale,
+          height: 1.15,
+          fontWeight: FontWeight.w600,
         ),
       ),
       textDirection: TextDirection.ltr,
-      maxLines: 1,
-    )..layout(maxWidth: maxWidth);
-    final rect = Rect.fromCenter(
-      center: center,
-      width: tp.width + 16.0,
-      height: tp.height + 7.5,
+      textAlign: TextAlign.center,
+      maxLines: 2,
+      ellipsis: '…',
+    )..layout(maxWidth: size.width * .82 - 24);
+    final w = text.width + 20 * scale;
+    final h = text.height + 15 * scale;
+    final gap = size.height * .14;
+    final top = anchor.dy + gap + h < size.height - 6
+        ? anchor.dy + gap
+        : anchor.dy - h - gap;
+    final rect = Rect.fromLTWH(
+      (anchor.dx - w / 2).clamp(6.0, size.width - w - 6),
+      top.clamp(6.0, size.height - h - 6),
+      w,
+      h,
     );
-    final rr = RRect.fromRectAndRadius(rect, const Radius.circular(12));
-    canvas.drawRRect(rr, Paint()..color = const Color(0xB8071426));
-    canvas.drawRRect(
-      rr,
-      Paint()
-        ..color = borderColor.withValues(alpha: 0.68)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.1,
-    );
-    tp.paint(
-      canvas,
-      Offset(rect.center.dx - tp.width * 0.5, rect.center.dy - tp.height * 0.5),
-    );
-  }
-
-  void _paintDualCameraMicroBadge(Canvas canvas, Size size, String summary) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: '📷 $summary',
-        style: const TextStyle(
-          color: Color(0xFFE0F2FE),
-          fontSize: 9.2,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.15,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-    )..layout(maxWidth: size.width * 0.78);
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, 22.0),
-      width: tp.width + 16.0,
-      height: tp.height + 8.0,
-    );
-    final rr = RRect.fromRectAndRadius(rect, const Radius.circular(12));
-    canvas.drawRRect(rr, Paint()..color = const Color(0xAA071426));
-    canvas.drawRRect(
-      rr,
-      Paint()
-        ..color = const Color(0xFF38BDF8).withValues(alpha: 0.60)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0,
-    );
-    tp.paint(
-      canvas,
-      Offset(rect.center.dx - tp.width * 0.5, rect.center.dy - tp.height * 0.5),
-    );
+    final paint = Paint()..color = const Color(0xDE10212C);
+    canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(10 * scale)), paint);
+    text.paint(canvas, rect.topLeft + Offset(10 * scale, 6 * scale));
+    text.dispose();
+    final progress = hint.progress;
+    if (progress == null) return;
+    final start = rect.bottomLeft + Offset(10 * scale, -4 * scale);
+    final end = rect.bottomRight - Offset(10 * scale, 4 * scale);
+    paint
+      ..strokeWidth = 2 * scale
+      ..strokeCap = StrokeCap.round
+      ..color = Colors.white24;
+    canvas.drawLine(start, end, paint);
+    canvas.drawLine(start, Offset.lerp(start, end, progress)!, paint..color = const Color(0xFF67E7DA));
   }
 
   List<Offset> _resolveLandmarks21(
@@ -1462,14 +1360,14 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     final wrist = Offset(palm.dx, palm.dy + palmRadius * 1.18);
     pts[0] = wrist;
 
-    final activeFinger = hand.activePinchFinger ?? VrPinchFinger.indexFinger;
+    final activeFinger = hand.primaryPinchFinger;
     final activeFingerIdx = switch (activeFinger) {
       VrPinchFinger.indexFinger => 1,
       VrPinchFinger.middleFinger => 2,
       VrPinchFinger.ringFinger => 3,
       VrPinchFinger.pinkyFinger => 4,
     };
-    final pinchClosure = hand.maxPinchStrength.clamp(0.0, 1.0);
+    final pinchClosure = hand.primaryPinchStrength.clamp(0.0, 1.0);
 
     // Thumb chain (1..4) curving naturally across the side of the palm.
     final thumbBaseAngle = -0.96 * mirror - math.pi / 2;
@@ -1514,7 +1412,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         final target = -0.44 * mirror - math.pi / 2;
         angle = angle + (target - angle) * pinchClosure * 0.66;
         lengthScale = 1.0 - pinchClosure * 0.26;
-      } else if (hand.isPinching) {
+      } else if (hand.isPrimaryPinching) {
         // Slightly curl non-pinching fingers during pinch for natural posture.
         lengthScale = 0.86;
       }
@@ -1541,31 +1439,73 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     return pts;
   }
 
-  void _paintVolumetricHand(
+  void _paintHand(
     Canvas canvas,
     Size size,
     VrTrackedHandSample hand, {
     required bool isRight,
     required bool hoveringWidget,
   }) {
-    final rel = hand.headRelativeMeters;
-    final palmAnchor = _project(rel, size);
-    if (palmAnchor == null) return;
-
-    final depth = (-rel.z).clamp(0.20, 1.8);
+    final camera = cameraProjection;
+    final palmAnchor = _project(hand.headRelativeMeters, size);
+    final depth = (-hand.headRelativeMeters.z).clamp(0.20, 1.8);
     final scale = (0.55 / depth).clamp(0.45, 1.65);
-    final palmRadius = 15.5 * scale;
-    final pts = _resolveLandmarks21(hand, palmAnchor, palmRadius, isRight: isRight);
+    final accent = hand.isPrimaryPinching
+        ? (airPaintActive ? activePaintColor : const Color(0xFF34D399))
+        : (hoveringWidget ? const Color(0xFF38BDF8) : handStyle.accentColor);
+    if (_showContour(hand)) {
+      // Remote hand anchors can drive gestures without describing the actual
+      // fingers in the visor image. Only draw observed finger positions.
+      final points = _contourPoints(
+        hand,
+        size,
+        isRight: isRight,
+        palmAnchor: palmAnchor,
+        scale: scale,
+      );
+      if (points == null) return;
+      final handCenter = (points[0] + points[9]) * 0.5;
+      final span = (points[5] - points[17]).distance;
+      _paintHandContour(canvas, points, accent);
+      final tipIndex = hand.primaryPinchFinger.tipLandmarkIndex;
+      if (hand.isPrimaryPinching) {
+        final contact = (points[4] + points[tipIndex]) * 0.5;
+        canvas.drawCircle(
+          contact,
+          (span * 0.065).clamp(2.0, 7.0),
+          Paint()
+            ..color = accent.withValues(alpha: 0.70)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+      }
+      _paintBrushAndDepthReticle(
+        canvas,
+        size,
+        hand,
+        points[0],
+        handCenter,
+        scale,
+        accent,
+        hoveringWidget: hoveringWidget,
+        projectedTip: camera?.projectPinch(isRight: isRight, viewport: size,
+            finger: airPaintActive ? VrPinchFinger.indexFinger : hand.primaryPinchFinger),
+      );
+      return;
+    }
+    if (palmAnchor == null) return;
+    final pts = _resolveLandmarks21(
+      hand,
+      palmAnchor,
+      15.5 * scale,
+      isRight: isRight,
+    );
 
     // Derive proportional finger thickness directly from the hand's real pixel
     // span so distant & close hands alike keep anatomically crisp fingers.
     final palmSpanPx = (pts[9] - pts[0]).distance.clamp(16.0, 220.0);
     final unitFingerRadius = (palmSpanPx * 0.088).clamp(3.0, 15.5);
     final outlinePad = (unitFingerRadius * 0.26).clamp(1.1, 3.0);
-
-    final activeAccent = hand.isPinching
-        ? (airPaintActive ? activePaintColor : const Color(0xFF34D399))
-        : (hoveringWidget ? const Color(0xFF38BDF8) : handStyle.accentColor);
 
     // 1. Subtle ambient presence glow behind the avatar hand.
     final handCenter = Offset(
@@ -1576,46 +1516,35 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       handCenter,
       palmSpanPx * 0.85,
       Paint()
-        ..color = activeAccent.withValues(
+        ..color = accent.withValues(
           alpha: handStyle.translucentEnergy
               ? 0.26
-              : (hand.isPinching ? 0.24 : 0.11),
+              : (hand.isPrimaryPinching ? 0.24 : 0.11),
         )
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 11.0),
     );
 
     // 2. Avatar wrist sleeve / bracer cuff below landmark 0.
-    _paintWristCuff(canvas, pts[0], pts[9], palmSpanPx, outlinePad, activeAccent);
+    _paintWristCuff(canvas, pts[0], pts[9], palmSpanPx, outlinePad, accent);
 
     // 3. Volumetric sculpted palm with 3D radial shading & crisp outline.
-    _paintVolumetricPalm(canvas, pts, palmSpanPx, outlinePad, activeAccent);
+    _paintVolumetricPalm(canvas, pts, palmSpanPx, outlinePad, accent);
 
     // 4. Five individually articulated tapered fingers (each outlined so no
     //    two fingers visually merge together when reaching for objects).
     final activePinchTip =
-        (hand.activePinchFinger ?? VrPinchFinger.indexFinger).tipLandmarkIndex;
+        hand.primaryPinchFinger.tipLandmarkIndex;
     for (final f in _fingerDrawOrder) {
       final chain = _fingerChains[f];
       final baseR = unitFingerRadius * _fingerBaseWidthFactor[f];
       const segScales = <double>[1.04, 0.88, 0.74, 0.62];
 
-      // Bridge thumb CMC (0 -> 1) cleanly into the palm mound.
-      if (f == 0) {
-        _drawTaperedCapsule(
-          canvas,
-          pts[0],
-          pts[1],
-          baseR * 1.18,
-          baseR * 1.06,
-          outlinePad: outlinePad,
-        );
-      }
-
       for (var k = 0; k < chain.length - 1; k++) {
         final pA = pts[chain[k]];
         final pB = pts[chain[k + 1]];
-        final rA = baseR * segScales[k];
-        final rB = baseR * segScales[k + 1];
+        final segment = f == 0 ? k + 1 : k;
+        final rA = baseR * segScales[segment];
+        final rB = baseR * segScales[segment + 1];
         _drawTaperedCapsule(
           canvas,
           pA,
@@ -1628,13 +1557,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         // Knuckle articulation cue (subtle crease for organic avatars, glowing
         // servo ring for robotic avatars).
         if (k > 0) {
-          _drawKnuckleDetail(
-            canvas,
-            pA,
-            pB,
-            rA,
-            accent: activeAccent,
-          );
+          _drawKnuckleDetail(canvas, pA, pB, rA, accent: accent);
         }
       }
 
@@ -1650,14 +1573,14 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         pts[tipIdx],
         tipR,
         isPinchHighlight:
-            isPinchFinger && (hand.isPinching || hand.maxPinchStrength > 0.42),
-        accent: activeAccent,
+            isPinchFinger && (hand.isPrimaryPinching),
+        accent: accent,
       );
     }
 
     // 5. Precision pinch tension arc & contact flash between thumb (4) & active
     //    finger tip.
-    if (hand.maxPinchStrength > 0.25) {
+    if (hand.primaryPinchStrength > 0.25) {
       final thumbTip = pts[4];
       final targetTip = pts[activePinchTip];
       final midPinch = Offset(
@@ -1668,18 +1591,18 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
         thumbTip,
         targetTip,
         Paint()
-          ..color = activeAccent.withValues(
-            alpha: (0.28 + hand.maxPinchStrength * 0.68).clamp(0.0, 0.96),
+          ..color = accent.withValues(
+            alpha: (0.28 + hand.primaryPinchStrength * 0.68).clamp(0.0, 0.96),
           )
-          ..strokeWidth = (hand.isPinching ? 3.2 : 1.6) * scale
+          ..strokeWidth = (hand.isPrimaryPinching ? 3.2 : 1.6) * scale
           ..strokeCap = StrokeCap.round,
       );
-      if (hand.isPinching) {
+      if (hand.isPrimaryPinching) {
         canvas.drawCircle(
           midPinch,
           8.0 * scale,
           Paint()
-            ..color = activeAccent.withValues(alpha: 0.42)
+            ..color = accent.withValues(alpha: 0.42)
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0),
         );
         canvas.drawCircle(
@@ -1698,146 +1621,101 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       pts[0],
       handCenter,
       scale,
-      activeAccent,
+      accent,
       hoveringWidget: hoveringWidget,
     );
-
-    // 7. In-hand Holographic Menu Charging (Single Pinch on Hold) or Back/Exit
-    //    Radial Ring (Double Pinch on Hold) rendered directly above the hand!
-    if (handHoldState.active &&
-        (isRight == (handHoldState.hand == ControllerHand.right))) {
-      final anchorY = math.min(pts[8].dy, pts[12].dy) - 34.0 * scale;
-      final anchor = Offset(handCenter.dx, anchorY);
-      _paintInHandHoldHud(canvas, anchor, scale, handHoldState);
-    }
   }
 
-  void _paintInHandHoldHud(
-    Canvas canvas,
-    Offset anchor,
-    double scale,
-    VrHandHoldVisualState state,
-  ) {
-    final p = state.progress.clamp(0.0, 1.0);
-    final pct = (p * 100).round();
-    final ringRadius = 22.0 * scale;
+  // The first metacarpal lies under the thenar pad. Blend it into the
+  // palm up to the MCP, without a separate wrist-to-thumb cylinder. Use
+  // local axes so this works for both hands and an inclined wrist.
+  static Path _palmSilhouette(List<Offset> p) {
+    final across = p[5] - p[17];
+    final heel = p[0] + across * .30;
+    final base = Offset.lerp(heel, p[5], .55)! + across * .08;
+    // Keep an opposed thumb from cutting a notch across the palm.
+    final offset = p[2] - base;
+    final thumb = offset.dx * across.dx + offset.dy * across.dy > 0
+        ? p[2]
+        : base;
+    return _smoothClosedPath([
+      heel,
+      Offset.lerp(heel, thumb, .50)! + across * .10,
+      thumb + across * .085,
+      thumb,
+      p[5] + across * .12,
+      p[9] + (p[9] - p[0]) * .11,
+      p[13] + (p[13] - p[0]) * .09,
+      p[17] - across * .12,
+      p[0] - across * .33,
+    ]);
+  }
 
-    if (!state.isBackHold) {
-      // Single Pinch on Hold -> Holographic Mini-Menu materializing above hand!
-      final cardScale = 0.42 + 0.58 * p;
-      final cardW = 72.0 * scale * cardScale;
-      final cardH = 44.0 * scale * cardScale;
-      final cardCenter = Offset(anchor.dx, anchor.dy - ringRadius - cardH * 0.48);
-      final cardRect = Rect.fromCenter(
-        center: cardCenter,
-        width: cardW,
-        height: cardH,
-      );
-      final rrect = RRect.fromRectAndRadius(
-        cardRect,
-        Radius.circular(8.0 * scale),
-      );
-
-      // Soft cyan-violet holographic aura projecting up from the hand.
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = const Color(0xFF00E5FF).withValues(alpha: 0.24 + 0.28 * p)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9.0),
-      );
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = const Color(0xD6081226).withValues(alpha: 0.55 + 0.40 * p),
-      );
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = const Color(0xFF00E5FF).withValues(alpha: 0.55 + 0.42 * p)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6 * scale,
-      );
-
-      // 6 miniature glowing experience tiles materializing inside the mini menu.
-      final pad = 5.5 * scale * cardScale;
-      final gap = 3.5 * scale * cardScale;
-      final tileW = (cardW - pad * 2 - gap * 2) / 3.0;
-      final tileH = (cardH - pad * 2 - gap) / 2.0;
-      const tileColors = <Color>[
-        Color(0xFF00E5FF),
-        Color(0xFFA78BFA),
-        Color(0xFF34D399),
-        Color(0xFFFBBF24),
-        Color(0xFF38BDF8),
-        Color(0xFFF472B6),
-      ];
-      for (var row = 0; row < 2; row++) {
-        for (var col = 0; col < 3; col++) {
-          final idx = row * 3 + col;
-          final tileAppear = ((p * 6.0) - idx * 0.65).clamp(0.0, 1.0);
-          if (tileAppear <= 0.02) continue;
-          final tx = cardRect.left + pad + col * (tileW + gap);
-          final ty = cardRect.top + pad + row * (tileH + gap);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(tx, ty, tileW, tileH),
-              Radius.circular(2.8 * scale),
-            ),
-            Paint()
-              ..color = tileColors[idx].withValues(alpha: 0.35 + 0.55 * tileAppear),
-          );
+  // Model the outside of the hand once; stroking individual bones leaves
+  // seams and stacked alpha at every knuckle, especially on a closed hand.
+  void _paintHandContour(Canvas canvas, List<Offset> p, Color accent) {
+    final across = p[5] - p[17];
+    final length = (p[9] - p[0]).distance;
+    final radius = math.max(across.distance * 0.115, length * 0.068);
+    if (!radius.isFinite || radius < 0.35) return;
+    final palm = _palmSilhouette(p);
+    final fingers = Path();
+    for (var f = 0; f < _fingerChains.length; f++) {
+      final chain = _fingerChains[f];
+      final base = radius * _fingerBaseWidthFactor[f];
+      const widths = [1.0, 0.90, 0.78, 0.64];
+      for (var j = 0; j < chain.length - 1; j++) {
+        final a = p[chain[j]];
+        final b = p[chain[j + 1]];
+        final delta = b - a;
+        final dist = delta.distance;
+        final segment = f == 0 ? j + 1 : j;
+        final ra = base * widths[segment], rb = base * widths[segment + 1];
+        if (dist < 0.1) {
+          fingers.addOval(Rect.fromCircle(center: a, radius: ra));
+          continue;
         }
+        final direction = delta / dist;
+        final normal = Offset(-direction.dy, direction.dx);
+        // The end landmark is the fingertip, not the center of its round cap.
+        final end = j == chain.length - 2
+            ? b - direction * math.min(rb, dist * 0.5)
+            : b;
+        final leftA = a - normal * ra, leftB = end - normal * rb;
+        final rightA = a + normal * ra, rightB = end + normal * rb;
+        fingers
+          ..moveTo(leftA.dx, leftA.dy)
+          ..lineTo(leftB.dx, leftB.dy)
+          ..arcToPoint(rightB, radius: Radius.circular(rb))
+          ..lineTo(rightA.dx, rightA.dy)
+          ..arcToPoint(leftA, radius: Radius.circular(ra))
+          ..close();
       }
     }
-
-    // Radial charging ring directly above the fingertips.
-    final ringColor = state.isBackHold
-        ? const Color(0xFFF87171)
-        : const Color(0xFF00E5FF);
-    canvas.drawCircle(
-      anchor,
-      ringRadius,
-      Paint()
-        ..color = const Color(0xB8071122)
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawCircle(
-      anchor,
-      ringRadius,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.22)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6 * scale,
-    );
-    canvas.drawArc(
-      Rect.fromCircle(center: anchor, radius: ringRadius),
-      -math.pi / 2,
-      p * math.pi * 2,
-      false,
-      Paint()
-        ..color = ringColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.4 * scale
-        ..strokeCap = StrokeCap.round,
-    );
-
-    final caption = state.isBackHold ? '↩ $pct%' : '✨ $pct%';
-    final tp = TextPainter(
-      text: TextSpan(
-        text: caption,
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: (9.2 * scale).clamp(8.0, 12.0),
-          fontWeight: FontWeight.w800,
-          shadows: const [Shadow(color: Colors.black87, blurRadius: 4)],
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(
-      canvas,
-      Offset(anchor.dx - tp.width * 0.5, anchor.dy - tp.height * 0.5),
-    );
+    final mix = passthroughMix.clamp(0.0, 1.0);
+    final edge = Color.lerp(accent, Colors.white, 0.63)!;
+    final paint = Paint()
+      ..color = edge.withValues(
+        alpha: handStyle.opacity * (0.105 - 0.072 * mix),
+      );
+    final Path outline;
+    try {
+      outline = Path.combine(PathOperation.union, palm, fingers);
+    } on StateError {
+      // Overlapping finger caps can defeat PathOps even with finite points.
+      // Keep a translucent silhouette for this frame only. Stroking the
+      // individual segments would draw bones and seams through the palm.
+      canvas.drawPath(palm, paint);
+      canvas.drawPath(fingers, paint);
+      return;
+    }
+    canvas.drawPath(outline, paint);
+    paint
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = (radius * 0.18).clamp(0.9, 2.2)
+      ..color = edge.withValues(alpha: handStyle.opacity * (0.66 - 0.19 * mix));
+    canvas.drawPath(outline, paint);
   }
 
   void _paintWristCuff(
@@ -1906,17 +1784,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     double outlinePad,
     Color accent,
   ) {
-    // Smooth closed silhouette around wrist -> thumb base -> knuckles -> wrist.
-    final hull = <Offset>[
-      pts[0],
-      pts[1],
-      pts[2],
-      pts[5],
-      pts[9],
-      pts[13],
-      pts[17],
-    ];
-    final palmPath = _smoothClosedPath(hull);
+    final palmPath = _palmSilhouette(pts);
     final bounds = palmPath.getBounds();
 
     // Soft outer shadow contour.
@@ -2173,9 +2041,12 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
     double scale,
     Color baseColor, {
     required bool hoveringWidget,
+    Offset? projectedTip,
   }) {
     final tipScreen =
-        _project(hand.pinchTipHeadRelativeMeters, size) ?? handCenter;
+        projectedTip ??
+        _project(airPaintActive ? hand.pinchTipHeadRelativeMeters : hand.primaryPinchTipHeadRelativeMeters, size) ??
+        handCenter;
     if (airPaintActive) {
       final r = (hand.isIndexPinching ? 9.5 : 6.2) * scale;
       canvas.drawCircle(
@@ -2202,7 +2073,7 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       }
     } else if (hoveringWidget || widgetTapFlash) {
       // Crisp spatial cursor over interactive Flutter UI widgets/menus so the
-      // user immediately sees that Index Pinch will click the option under it.
+      // user immediately sees that a pinch will click the option under it.
       final ringColor = widgetTapFlash
           ? const Color(0xFF34D399)
           : const Color(0xFF38BDF8);
@@ -2229,25 +2100,14 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       );
     }
 
-    // Keep bottom HUD clutter-free while eMudras is armed (unless actively
-    // grabbing a 3D prop or Air Painting).
-    if (mudraState.isArmed && grabbedObjectLabel == null && !airPaintActive) {
+    // Keep measurement text for explicit manipulation tools only.
+    if (!airPaintActive && (grabbedObjectLabel == null || !hand.isPrimaryPinching)) {
       return;
     }
-
     final depthCm = (hand.palmDepthMeters * 100).round();
-    final postureTag = hand.posture != VrHandPosture.unknown
-        ? '${hand.posture.emoji} '
-        : '';
-    final label = grabbedObjectLabel != null && hand.isIndexPinching
+    final label = grabbedObjectLabel != null && hand.isPrimaryPinching
         ? '🤏 $grabbedObjectLabel · ${depthCm}cm'
-        : (airPaintActive
-              ? (hand.isIndexPinching
-                    ? '🖌️ Pintando · ${depthCm}cm'
-                    : '🖌️ ${depthCm}cm')
-              : (hoveringWidget
-                    ? '👆 Pinch · ${depthCm}cm'
-                    : '$postureTag${depthCm}cm'));
+        : (hand.isIndexPinching ? '🖌️ Pintando · ${depthCm}cm' : '🖌️ ${depthCm}cm');
     final tp = TextPainter(
       text: TextSpan(
         text: label,
@@ -2272,6 +2132,8 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
   bool shouldRepaint(covariant _VrMixedRealityHandsPainter oldDelegate) =>
       oldDelegate.trackedHands != trackedHands ||
       oldDelegate.handStyle != handStyle ||
+      oldDelegate.cameraProjection != cameraProjection ||
+      oldDelegate.passthroughMix != passthroughMix ||
       oldDelegate.strokes != strokes ||
       oldDelegate.paintRevision != paintRevision ||
       oldDelegate.boundaryState != boundaryState ||
@@ -2280,10 +2142,9 @@ class _VrMixedRealityHandsPainter extends CustomPainter {
       oldDelegate.activePaintColor != activePaintColor ||
       oldDelegate.airPaintActive != airPaintActive ||
       oldDelegate.grabbedObjectLabel != grabbedObjectLabel ||
-      oldDelegate.handHoldState != handHoldState ||
+      oldDelegate.cue != cue ||
       oldDelegate.swimState != swimState ||
       oldDelegate.mudraState != mudraState ||
-      oldDelegate.dualCameraSummary != dualCameraSummary ||
       oldDelegate.leftHoveringWidget != leftHoveringWidget ||
       oldDelegate.rightHoveringWidget != rightHoveringWidget ||
       oldDelegate.widgetTapFlash != widgetTapFlash;

@@ -71,6 +71,40 @@ void main() {
     hands.dispose();
   });
 
+  test('camera contours replace the blocks and preserve position-only Faro poses', () {
+    final root = Node();
+    final rig = SimulatedHandVisuals(
+      root,
+      const Color(0xFF00E5FF),
+      meshBuilder: emptyMesh,
+    );
+    final center = vm.Vector3(0, 1.6, 0);
+    final rotation = vm.Quaternion.identity();
+    final camera = VrTrackedHandSample(
+      headRelativeMeters: vm.Vector3(.2, 0, -.55),
+      confidence: .95,
+      landmarks21Normalized: List.generate(21, (i) => vm.Vector3(.2, .3 + .01 * i, 0)),
+    );
+    final faro = VrTrackedHandSample(
+      headRelativeMeters: vm.Vector3(-.2, 0, -.55),
+      confidence: .95,
+    );
+    rig.update(center, rotation, 0, handOverlayActive: true);
+    expect(root.children.where((node) => node.visible), isEmpty);
+    rig.update(center, rotation, .1, handOverlayActive: true,
+      trackedHands: VrTrackedHandsSnapshot(timestampMicros: 100000, right: camera));
+    expect(root.children.where((node) => node.visible), isEmpty);
+    rig.update(center, rotation, .2, handOverlayActive: true,
+      trackedHands: VrTrackedHandsSnapshot(timestampMicros: 200000, right: camera, left: faro));
+    expect(root.children.take(7).any((node) => node.visible), isFalse);
+    expect(root.children.skip(7).every((node) => node.visible), isTrue);
+    rig.update(center, rotation, .3, handOverlayActive: true);
+    expect(root.children.where((node) => node.visible), isEmpty);
+    rig.update(center, rotation, .4);
+    expect(root.children.every((node) => node.visible), isTrue);
+    rig.dispose();
+  });
+
   test('hideWhenUntracked stays invisible in .vrlz until live Faro hand poses arrive', () {
     final root = Node();
     final hands = SimulatedHandVisuals(

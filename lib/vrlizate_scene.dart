@@ -62,9 +62,13 @@ export 'src/stereo_head_rig.dart';
 export 'src/stereo_hud_overlay.dart';
 export 'src/vr_demo_exit_overlay.dart';
 export 'src/vr_spatial_tracking.dart';
+export 'src/vr_hand_camera_projection.dart';
+export 'ui/vr_hand_menu_cursor_overlay.dart' show VrHandMenuCursorOverlay;
+export 'src/vr_hand_laser.dart' show VrHandLaserController, VrHandLaserScope, VrHandLaserStatus;
 export 'src/vr_hand_pinch_grab_controller.dart';
 export 'src/vr_stick_look.dart';
 export 'src/vr_viewer_profile.dart';
+export 'src/vr_world_panel_passthrough.dart' show VrWorldPanelPassthrough;
 export 'src/vr_gpu_resource_gate.dart';
 export 'src/stereo_scene_view.dart';
 export 'src/vr_scene_input_controller.dart' show VrScenePlanarNavigation;
@@ -89,11 +93,13 @@ export 'src/vr_texture_budget.dart';
 export 'src/vr_ktx2_texture.dart';
 export 'src/vr_vertex_ao.dart';
 export 'src/pbr_texture_synth.dart';
+export 'src/pbr_world_textures.dart';
 export 'src/pbr_texture_library.dart';
 export 'src/vr_look.dart';
 export 'src/vr_spatial_audio.dart';
 export 'src/vr_thermal_governor.dart';
 export 'src/vr_world_navigation_scope.dart';
+export 'src/vr_world_panel_host.dart';
 export 'src/vr_input_session_scope.dart';
 export 'src/vr_controller_feedback.dart';
 export 'src/vr_controller_feedback_visuals.dart';
@@ -105,6 +111,7 @@ export 'src/openxr/vr_openxr_swapchain_bridge.dart';
 export 'src/openxr/vr_openxr_native_bridge.dart';
 export 'src/openxr/vr_decoupled_render_loop.dart';
 export 'src/openxr/vr_spatial_ui_quad_layer.dart';
+export 'package:vrlizate/core/input/vr_vmudra_engine.dart';
 export 'package:vrlizate/vrlizate.dart'
     show
         ControllerHand,
@@ -119,21 +126,7 @@ export 'package:vrlizate/vrlizate.dart'
         VrGamepadDriver,
         VrGamepadButton,
         VrGamepadStick,
-        VrDigitCurlState,
-        VrThumbContactChannel,
-        VrPalmOrientationZone,
-        VrEMudraCameraRole,
-        VrCanonicalEMudra,
-        VrOpticalZoomCurve,
-        VrHandMudraSignature,
         VrCompactMudraSample,
-        VrCustomEMudraBinding,
-        VrEMudraCameraObservation,
-        VrEMudraFusionState,
-        VrEMudraEngine,
-        VrOneEuroFilter,
-        VrHandRoiBounds,
-        VrTriCameraSensingSchedule,
         VrSmallestThreeQuaternion,
         VrCompactGamepadFrame,
         VrCompactGamepadCodec,

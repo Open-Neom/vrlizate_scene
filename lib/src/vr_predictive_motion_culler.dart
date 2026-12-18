@@ -107,6 +107,43 @@ class VrPredictiveMotionCuller {
   double _smoothVelY = 0.0;
   double _smoothLinearSpeed = 0.0;
   double _smoothSaccadicScale = 1.0;
+  bool _usingSweepTarget = false;
+  int? _lastPacedViews;
+  bool _restoreContinuousCrop = false;
+
+  /// Call once per stereo tick. A held texture can belong to an earlier
+  /// crop. Fall back for both eyes until a fresh frame at rest, leaving the
+  /// renderer's own backpressure policy in charge.
+  void observeTurnPacing(int pacedViews) {
+    final last = _lastPacedViews;
+    _lastPacedViews = pacedViews;
+    if (last != null && pacedViews > last) {
+      _restoreContinuousCrop = true;
+    } else if (_state.saccadicScissorScale >= 0.999) {
+      _restoreContinuousCrop = false;
+    }
+  }
+
+  /// Keep the motion crop continuous while drawing into one of two target
+  /// sizes per eye. Only raster density changes, never the camera or viewport.
+  /// Narrow lens profiles can hit the 0.45 crop floor on a single axis, where
+  /// a uniform scale cannot cancel both dimensions. Keep their existing path.
+  double stableTurnRenderScale({
+    required double inheritedRenderScale,
+    required double lensWidth,
+    required double lensHeight,
+  }) {
+    final crop = _state.saccadicScissorScale;
+    if (_restoreContinuousCrop ||
+        math.min(lensWidth, lensHeight) * minSaccadicScissorScale < 0.45 ||
+        (lensWidth * crop >= 0.999 && lensHeight * crop >= 0.999)) {
+      return inheritedRenderScale;
+    }
+    final band = _usingSweepTarget ? minSaccadicScissorScale : 1.0;
+    // Rect subtraction and ceil() can otherwise add a pixel to one eye when
+    // the optical center moves, even for mathematically identical widths.
+    return inheritedRenderScale * band / crop * (1.0 - 1e-10);
+  }
 
   VrPredictiveCullState _state = VrPredictiveCullState.idle;
   VrPredictiveCullState get state => _state;
@@ -117,6 +154,9 @@ class VrPredictiveMotionCuller {
     _smoothVelY = 0.0;
     _smoothLinearSpeed = 0.0;
     _smoothSaccadicScale = 1.0;
+    _usingSweepTarget = false;
+    _lastPacedViews = null;
+    _restoreContinuousCrop = false;
     _state = VrPredictiveCullState.idle;
   }
 
@@ -204,6 +244,11 @@ class VrPredictiveMotionCuller {
     final scaleAlpha =
         (1.0 - math.pow(1.0 - baseScaleAlpha, frameUnits)).toDouble();
     _smoothSaccadicScale += (targetScale - _smoothSaccadicScale) * scaleAlpha;
+    // Switch once per frame for both eyes. A dead band around the midpoint
+    // prevents repeated resizes when the turn velocity hovers near it.
+    final range = 1.0 - minSaccadicScissorScale;
+    _usingSweepTarget =
+        _smoothSaccadicScale < 1.0 - range * (_usingSweepTarget ? 0.44 : 0.56);
 
     double? dynamicFar;
     if (omega > saccadeFarCullStartRadPerSec) {

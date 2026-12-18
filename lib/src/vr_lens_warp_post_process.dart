@@ -54,6 +54,43 @@ abstract final class VrLensWarpMath {
     return Offset(fullX.clamp(0.0005, 0.9995), cy.clamp(0.0005, 0.9995));
   }
 
+  /// Maps a point from the unwarped scene to its displayed position in one
+  /// eye. Inverts the green (central) channel of the radial shader.
+  static Offset? displayEyePoint(
+    Offset scenePixel,
+    Size eyeSize, {
+    required bool left,
+    required VrViewerProfile profile,
+    required double inset,
+  }) {
+    if (eyeSize.isEmpty || !eyeSize.isFinite || !scenePixel.isFinite)
+      return null;
+    final center = Offset(.5 + (left ? .5 : -.5) * inset, .5);
+    final d =
+        Offset(scenePixel.dx / eyeSize.width, scenePixel.dy / eyeSize.height) -
+        center;
+    final aspect = eyeSize.aspectRatio;
+    final mx = d.dx * 2 * math.max(1.0, aspect);
+    final my = d.dy * 2 / math.min(1.0, aspect);
+    final r2 = mx * mx + my * my;
+    final k1 = profile.lensDistortionK1, k2 = profile.lensDistortionK2;
+    final zoom = 1 + .55 * k1 + .30 * k2;
+    var scale = zoom;
+    for (var i = 0; i < 12; i++) {
+      final q = r2 * scale * scale;
+      final step =
+          (scale * (1 + k1 * q + k2 * q * q) - zoom) /
+          (1 + 3 * k1 * q + 5 * k2 * q * q);
+      scale -= step;
+      if (step.abs() < .000001) break;
+    }
+    if (profile.apertureRadius > 0 &&
+        r2 * scale * scale >= profile.apertureRadius * profile.apertureRadius)
+      return null;
+    final uv = center + d * scale;
+    return Offset(uv.dx * eyeSize.width, uv.dy * eyeSize.height);
+  }
+
   /// Evaluates the exact barrel + RGB chromatic dispersion + Pancake OLED mask
   /// mapping for a normalized full-screen coordinate [screenUv] (`[0..1]^2`).
   static VrLensWarpSample evaluate({
@@ -134,6 +171,7 @@ class VrLensWarpPostProcess extends StatefulWidget {
     required this.enabled,
     required this.profile,
     this.stereoImageInsetOverride,
+    this.onFilterActiveChanged,
     required this.child,
   });
 
@@ -141,6 +179,7 @@ class VrLensWarpPostProcess extends StatefulWidget {
   final VrViewerProfile? profile;
   final double? stereoImageInsetOverride;
   final Widget child;
+  final ValueChanged<bool>? onFilterActiveChanged;
 
   @override
   State<VrLensWarpPostProcess> createState() => _VrLensWarpPostProcessState();
@@ -152,6 +191,7 @@ class _VrLensWarpPostProcessState extends State<VrLensWarpPostProcess> {
 
   ui.FragmentProgram? _program;
   ui.FragmentShader? _shader;
+  bool? _lastActive;
 
   bool get _wantsShader {
     final p = widget.profile;
@@ -216,6 +256,10 @@ class _VrLensWarpPostProcessState extends State<VrLensWarpPostProcess> {
         _shader != null &&
         profile != null;
 
+    if (_lastActive != canFilter) {
+      _lastActive = canFilter;
+      widget.onFilterActiveChanged?.call(canFilter);
+    }
     ui.ImageFilter filter = _inertFilter;
     if (canFilter) {
       final shader = _shader!;

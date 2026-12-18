@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
-import 'package:vrlizate/vrlizate.dart' show ControllerHand, VrPinchFinger;
+import 'package:vrlizate/vrlizate.dart' show ControllerHand;
 
 import 'stereo_head_rig.dart';
 import 'vr_controller_feedback_visuals.dart';
@@ -66,7 +66,7 @@ vm.Vector3 vrHeadRelativePointToWorld(StereoHeadRig rig, vm.Vector3 headRel) {
       rig.forward * (-headRel.z);
 }
 
-/// Tracks 3D direct-manipulation pinch grabs (`Index–Thumb` pinch held) so
+/// Tracks 3D direct-manipulation pinch grabs (thumb and one or more fingertips) so
 /// touching/pointing at an interactive 3D object and moving the pinching hand
 /// laterally, vertically, or closer/farther in depth smoothly moves that object
 /// in world space.
@@ -124,7 +124,7 @@ class VrHandPinchGrabController {
 
   /// Advances the 3D grab state for this frame.
   ///
-  /// - When no node is grabbed and a tracked hand engages an Index Pinch while
+  /// - When no node is grabbed and a tracked hand engages a pinch while
   ///   [pickTarget] returns a grabbable [Node], starts a grab session.
   /// - While the same hand keeps pinching above [releaseThreshold], translates
   ///   the grabbed node in full 3D (`ΔX, ΔY` lateral/vertical + `ΔZ` depth
@@ -149,7 +149,7 @@ class VrHandPinchGrabController {
           ? trackedHands?.left
           : trackedHands?.right;
       final strength = sample != null && sample.isTracked
-          ? sample.pinchStrengthFor(VrPinchFinger.indexFinger)
+          ? sample.primaryPinchStrength
           : 0.0;
 
       if (sample == null || !sample.isTracked || strength < releaseThreshold) {
@@ -167,7 +167,7 @@ class VrHandPinchGrabController {
         return endUpdate;
       }
 
-      final tipRel = sample.pinchTipHeadRelativeMeters;
+      final tipRel = sample.primaryPinchTipHeadRelativeMeters;
       final handWorld = vrHeadRelativePointToWorld(rig, tipRel);
       final handDepth = sample.palmDepthMeters.clamp(0.20, 1.50);
 
@@ -208,19 +208,19 @@ class VrHandPinchGrabController {
       return null;
     }
 
-    // 2. Check if either tracked hand newly engages an Index Pinch.
+    // 2. Check if either tracked hand newly engages a pinch.
     ControllerHand? candidateHand;
     VrTrackedHandSample? candidateSample;
     final right = trackedHands.right;
     final left = trackedHands.left;
     if (right != null &&
         right.isTracked &&
-        right.pinchStrengthFor(VrPinchFinger.indexFinger) >= engageThreshold) {
+        right.primaryPinchStrength >= engageThreshold) {
       candidateHand = ControllerHand.right;
       candidateSample = right;
     } else if (left != null &&
         left.isTracked &&
-        left.pinchStrengthFor(VrPinchFinger.indexFinger) >= engageThreshold) {
+        left.primaryPinchStrength >= engageThreshold) {
       candidateHand = ControllerHand.left;
       candidateSample = left;
     }
@@ -230,7 +230,7 @@ class VrHandPinchGrabController {
     if (picked == null || !filter(picked)) return null;
     final target = resolveGrabTarget?.call(picked) ?? picked;
 
-    final tipRel = candidateSample.pinchTipHeadRelativeMeters;
+    final tipRel = candidateSample.primaryPinchTipHeadRelativeMeters;
     final handWorld = vrHeadRelativePointToWorld(rig, tipRel);
     final handDepth = candidateSample.palmDepthMeters.clamp(0.20, 1.50);
     final nodeTransform = target.localTransform.clone();

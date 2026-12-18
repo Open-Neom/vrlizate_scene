@@ -10,7 +10,9 @@ import 'package:vrlizate/vrlizate.dart'
         RotationTarget,
         VrCompactMudraSample,
         VrHandPosture,
-        VrPinchFinger;
+        VrHandGestureSnapshot,
+        VrPinchFinger,
+        VrPinchTapAndTypeDetector;
 
 import 'stereo_head_rig.dart';
 
@@ -109,11 +111,15 @@ class VrTrackedHandSample {
   VrTrackedHandSample({
     required vm.Vector3 headRelativeMeters,
     vm.Vector3? pinchTipHeadRelativeMeters,
+    vm.Vector3? primaryPinchTipHeadRelativeMeters,
+    bool hasMeasuredTip = true,
     double? palmDepthMeters,
     vm.Vector3? velocityMetersPerSec,
     required this.confidence,
     this.captureTimestampMicros,
     this.holdCaptureTimestampMicros,
+    this.indexExtended,
+    this.requireIndexEvidence = false,
     this.raised = false,
     this.pinchStrength = 0.0,
     this.activePinchFinger,
@@ -125,7 +131,19 @@ class VrTrackedHandSample {
     List<vm.Vector3>? worldLandmarks21,
     List<VrCompactMudraSample> multiViewMudraObservations =
         const <VrCompactMudraSample>[],
-  }) : _headRelativeMeters = headRelativeMeters.clone(),
+  }) : hasMeasuredTip =
+           hasMeasuredTip &&
+           pinchTipHeadRelativeMeters != null &&
+           pinchTipHeadRelativeMeters.length2.isFinite &&
+           pinchTipHeadRelativeMeters.z < 0 &&
+           confidence.isFinite &&
+           confidence >= 0.30,
+       _primaryTip = primaryPinchTipHeadRelativeMeters != null &&
+               primaryPinchTipHeadRelativeMeters.length2.isFinite &&
+               primaryPinchTipHeadRelativeMeters.z < 0
+           ? primaryPinchTipHeadRelativeMeters.clone()
+           : null,
+       _headRelativeMeters = headRelativeMeters.clone(),
        _pinchTipHeadRelativeMeters =
            pinchTipHeadRelativeMeters?.clone() ?? headRelativeMeters.clone(),
        palmDepthMeters =
@@ -155,8 +173,44 @@ class VrTrackedHandSample {
          multiViewMudraObservations,
        );
 
+  /// Apply damped motion from a remote wrist without copying landmarks or
+  /// manufacturing a new observation. A measured local fingertip stays put.
+  VrTrackedHandSample projectMotion(double seconds, {required bool moveTip}) {
+    if (!seconds.isFinite || seconds <= 0 || _velocityMetersPerSec.length2 == 0) {
+      return this;
+    }
+    return VrTrackedHandSample._project(this, _velocityMetersPerSec * seconds, moveTip);
+  }
+
+  VrTrackedHandSample._project(VrTrackedHandSample sample, vm.Vector3 delta, bool moveTip)
+      : hasMeasuredTip = sample.hasMeasuredTip && !moveTip,
+        _headRelativeMeters = sample._headRelativeMeters + delta,
+        _pinchTipHeadRelativeMeters = moveTip
+            ? sample._pinchTipHeadRelativeMeters + delta
+            : sample._pinchTipHeadRelativeMeters,
+        _primaryTip = moveTip && sample._primaryTip != null
+            ? sample._primaryTip + delta
+            : sample._primaryTip,
+        _velocityMetersPerSec = sample._velocityMetersPerSec,
+        palmDepthMeters = (sample._headRelativeMeters.z + delta.z).abs(),
+        captureTimestampMicros = sample.captureTimestampMicros,
+        holdCaptureTimestampMicros = sample.holdCaptureTimestampMicros,
+        indexExtended = sample.indexExtended,
+        requireIndexEvidence = sample.requireIndexEvidence,
+        confidence = sample.confidence,
+        raised = sample.raised,
+        pinchStrength = sample.pinchStrength,
+        activePinchFinger = sample.activePinchFinger,
+        posture = sample.posture,
+        openness = sample.openness,
+        fingerPinchStrengths = sample.fingerPinchStrengths,
+        landmarks21Normalized = sample.landmarks21Normalized,
+        worldLandmarks21 = sample.worldLandmarks21,
+        multiViewMudraObservations = sample.multiViewMudraObservations;
+
   final vm.Vector3 _headRelativeMeters;
   final vm.Vector3 _pinchTipHeadRelativeMeters;
+  final vm.Vector3? _primaryTip;
   final vm.Vector3 _velocityMetersPerSec;
 
   /// Estimated or measured metric distance from the visor camera to this hand's
@@ -170,6 +224,13 @@ class VrTrackedHandSample {
   /// Capture reached by every camera contributing to this hand's gesture.
   /// A repeated view cannot sustain a discrete hold on its own.
   final int? holdCaptureTimestampMicros;
+
+  /// A remote observation of the index. Null means unobserved, not curled.
+  final bool? indexExtended;
+
+  /// A remote pinch may still click without a visible index. Require a
+  /// confirmed relaxed index before it can open a menu on a sustained pinch.
+  final bool requireIndexEvidence;
 
   final double confidence;
   final bool raised;
@@ -197,32 +258,112 @@ class VrTrackedHandSample {
   /// wrist-centered, free of 16:9 image aspect distortion for crisp 1D curls).
   final List<vm.Vector3>? worldLandmarks21;
 
-  /// Optional compact edge-computed eMudra observations contributed by remote
+  /// Optional compact edge-computed vMudra observations contributed by remote
   /// camera nodes (`C3` Joystick upward palmar camera and/or `C_PC` Desktop Faro)
   /// for 2D / 3D multi-view per-digit fusion inside `vrlizate_mudras`.
   final List<VrCompactMudraSample> multiViewMudraObservations;
 
   vm.Vector3 get headRelativeMeters => _headRelativeMeters.clone();
 
-  /// Exact 3D head-relative position of the Thumb–Index pinch midpoint
+  /// Whether the provider localized the fingertip for direct surface contact.
+  /// An explicit tip is trusted by default for existing optical providers.
+  /// Set this to false for predicted or palm-only positions used to aim rays.
+  /// Consumers must still check capture age and cancel contact on loss.
+  final bool hasMeasuredTip;
+
+  /// 3D head-relative position of the thumb–index pinch midpoint
   /// `(lm[4] + lm[8]) * 0.5` projected at [palmDepthMeters]. Falls back to
-  /// [headRelativeMeters] when 21-pt landmarks are unavailable.
+  /// [headRelativeMeters] when the provider has no separate tip position.
+  /// Check [hasMeasuredTip] before interpreting this as physical contact.
   vm.Vector3 get pinchTipHeadRelativeMeters =>
       _pinchTipHeadRelativeMeters.clone();
+  /// Position used for a pinching cursor or a grab. It is an estimate, never
+  /// evidence of direct physical contact. Keep the index for pointing and paint.
+  vm.Vector3 get primaryPinchTipHeadRelativeMeters =>
+      _primaryTip != null &&
+          primaryPinchFinger != VrPinchFinger.indexFinger &&
+          (activePinchFinger == null || primaryPinchFinger == activePinchFinger)
+      ? _primaryTip.clone()
+      : pinchTipHeadRelativeMeters;
+
   vm.Vector3 get velocityMetersPerSec => _velocityMetersPerSec.clone();
   bool get isTracked => confidence >= 0.30;
   bool get has21Landmarks => landmarks21Normalized != null;
 
   /// Continuous pinch strength (`0..1`) for a specific opposable finger.
   double pinchStrengthFor(VrPinchFinger finger) {
-    final explicit = fingerPinchStrengths[finger];
-    if (explicit != null) return explicit.clamp(0.0, 1.0);
-    if (activePinchFinger != null) {
-      return activePinchFinger == finger ? pinchStrength.clamp(0.0, 1.0) : 0.0;
+    final value = fingerPinchStrengths[finger] ??
+        (finger == (activePinchFinger ??
+                (fingerPinchStrengths.isEmpty ? VrPinchFinger.indexFinger : null))
+            ? pinchStrength
+            : 0.0);
+    return value.isFinite ? value.clamp(0.0, 1.0) : 0.0;
+  }
+
+  /// A laser point takes priority over long presses, even when an incidental
+  /// contact made the fused posture read "pinch" for a few frames.
+  bool get isIndexAiming => _observedIndexExtended == true;
+
+  bool get canHoldPinch {
+    final extended = _observedIndexExtended;
+    return extended == false || (extended == null && !requireIndexEvidence);
+  }
+
+  bool? get _observedIndexExtended {
+    if (posture == VrHandPosture.pointing || indexExtended == true) return true;
+    final points = worldLandmarks21 ?? landmarks21Normalized;
+    if (points == null) return indexExtended;
+    final scale = points[0].distanceTo(points[9]);
+    if (!scale.isFinite || scale < .025) return indexExtended;
+    if (VrHandGestureSnapshot.fingerExtendedAt(points, 5, scale)) return true;
+    if (!requireIndexEvidence || indexExtended == false) return false;
+    // Missing or degenerate joints cannot corroborate the Faro observation.
+    final proximal = points[5].distanceToSquared(points[6]);
+    final distal = points[6].distanceToSquared(points[8]);
+    if (!proximal.isFinite || proximal <= 0 || !distal.isFinite || distal <= 0 ||
+        points[8].distanceToSquared(points[0]) == 0) {
+      return null;
     }
-    return finger == VrPinchFinger.indexFinger
-        ? pinchStrength.clamp(0.0, 1.0)
-        : 0.0;
+    return false;
+  }
+
+  /// A single logical button per hand. Switching tips mid-contact cannot
+  /// release it. Keep the raw channels available for finger-specific input.
+  late final _primary = _resolvePrimary();
+  VrPinchFinger get primaryPinchFinger => _primary.finger;
+  double get primaryPinchStrength => _primary.strength;
+  bool get isPrimaryPinching => isTracked &&
+      primaryPinchStrength >= VrPinchTapAndTypeDetector.indexClickClose;
+
+  ({VrPinchFinger finger, double strength}) _resolvePrimary() {
+    var best = VrPinchFinger.indexFinger;
+    var strength = 0.0;
+    if (posture != VrHandPosture.fist) {
+      for (final finger in VrPinchFinger.values) {
+        final value = pinchStrengthFor(finger);
+        if (value <= strength || _tuckedWhilePointing(finger)) continue;
+        best = finger;
+        strength = value;
+      }
+    }
+    return (finger: best, strength: strength);
+  }
+
+  // A resting fingertip can brush the thumb while aiming. Reject only a
+  // digit folded back behind its own knuckle along the wrist-to-MCP axis.
+  // Both tests are dimensionless and invariant under rotations and mirroring.
+  bool _tuckedWhilePointing(VrPinchFinger finger) {
+    if (finger == VrPinchFinger.indexFinger ||
+        posture != VrHandPosture.pointing) return false;
+    final pts = worldLandmarks21 ?? landmarks21Normalized;
+    if (pts == null) return false;
+    final base = pts[finger.mcpLandmarkIndex];
+    final axis = base - pts[0];
+    final scale = axis.length2;
+    final tip = pts[finger.tipLandmarkIndex];
+    return scale > 1e-8 &&
+        (tip - base).dot(axis) < -.08 * scale &&
+        (tip - pts[finger.mcpLandmarkIndex + 1]).dot(axis) < -.18 * scale;
   }
 
   /// All 4 finger pinch strengths ready for `VrPinchTapAndTypeDetector`.
@@ -233,9 +374,9 @@ class VrTrackedHandSample {
 
   /// Strongest pinch strength across all 4 opposable fingers.
   double get maxPinchStrength {
-    var peak = pinchStrength.clamp(0.0, 1.0);
+    var peak = pinchStrength.isFinite ? pinchStrength.clamp(0.0, 1.0) : 0.0;
     for (final v in fingerPinchStrengths.values) {
-      if (v > peak) peak = v.clamp(0.0, 1.0);
+      if (v.isFinite && v > peak) peak = v.clamp(0.0, 1.0);
     }
     return peak;
   }
@@ -243,7 +384,7 @@ class VrTrackedHandSample {
   bool get isPinching => isTracked && maxPinchStrength >= 0.72;
 
   /// True specifically when the Thumb–Index pinch is engaged (used for Air
-  /// Paint strokes and 3D pinch-grab manipulation).
+  /// Paint strokes and finger-specific tools).
   bool get isIndexPinching =>
       isTracked && pinchStrengthFor(VrPinchFinger.indexFinger) >= 0.68;
 }

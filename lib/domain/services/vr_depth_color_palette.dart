@@ -5,7 +5,7 @@ enum VrDepthZone {
   /// `<= 0.35 m` — Immediate contact / physical desk or visor proximity alert.
   nearContact,
 
-  /// `0.35 m – 0.75 m` — Optimal ergonomic hand & `eMudra` interaction zone.
+  /// `0.35 m – 0.75 m` — Optimal ergonomic hand & `vMudra` interaction zone.
   activeReach,
 
   /// `0.75 m – 1.50 m` — Mid-range personal space.
@@ -22,7 +22,7 @@ enum VrDepthZone {
 /// so monocular and stereoscopic depth perception reinforce each other:
 /// - `<= 0.20 m`: Coral Red (`#FF5252`) — immediate proximity warning
 /// - `0.35 m`: Warm Amber (`#FFAB00`) — near boundary
-/// - `0.52 m`: Bio-Emerald (`#00E676`) — sweet-spot `eMudra` reach
+/// - `0.52 m`: Bio-Emerald (`#00E676`) — sweet-spot `vMudra` reach
 /// - `0.78 m`: Neon Cyan (`#00E5FF`) — comfortable arm extension
 /// - `1.45 m`: Electric Azure (`#2979FF`) — mid-room boundary
 /// - `>= 2.85 m`: Deep Cyber Violet (`#7C4DFF`) — far horizon
@@ -56,7 +56,7 @@ abstract final class VrDepthColorPalette {
   static String labelForDistanceMeters(double distanceMeters) {
     return switch (zoneForDistanceMeters(distanceMeters)) {
       VrDepthZone.nearContact => 'Cercano / Alerta',
-      VrDepthZone.activeReach => 'Zona eMudra Óptima',
+      VrDepthZone.activeReach => 'Zona vMudra Óptima',
       VrDepthZone.midSpace => 'Espacio Medio',
       VrDepthZone.farHorizon => 'Fondo Profundo',
     };

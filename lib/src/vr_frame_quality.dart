@@ -5,6 +5,62 @@ import 'dart:ui' show FramePhase;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'quality_preset.dart';
+
+/// Keeps the host/user preference separate from a temporary frame or thermal
+/// limit. A settings notification alone cannot undo a pressure reduction.
+class VrAdaptiveQuality {
+  VrAdaptiveQuality(VrQualityPreset preferred)
+    : _preferred = preferred,
+      _current = preferred;
+
+  VrQualityPreset _preferred;
+  VrQualityPreset _current;
+  VrQualityTier? _limit;
+
+  VrQualityPreset get current => _current;
+
+  /// The caller resolves the user override and 1D boost before calling this.
+  /// Only explicit fixed-quality mode removes a limit without cool evidence.
+  void updatePreference(
+    VrQualityPreset preferred, {
+    required bool dynamicScaling,
+  }) {
+    if (preferred == _preferred && (dynamicScaling || _limit == null)) return;
+    _preferred = preferred;
+    if (!dynamicScaling) _limit = null;
+    _applyLimit();
+  }
+
+  void reduce() {
+    // Even at the floor, pressure must block a subsequent 1D boost or a
+    // preference change from silently increasing the workload.
+    _current = _current.stepDown;
+    _limit = _current.tier;
+  }
+
+  void recover() {
+    final limit = _limit;
+    if (limit == null) return;
+    final next = limit.index + 1;
+    _limit = next >= _preferred.tier.index ? null : VrQualityTier.values[next];
+    _applyLimit();
+  }
+
+  void _applyLimit() {
+    // Descend from the original requested object so a custom scale, AA and
+    // shadow budget survive intermediate levels and full recovery.
+    var next = _preferred;
+    final limit = _limit;
+    if (limit != null) {
+      while (next.tier.index > limit.index) {
+        next = next.stepDown;
+      }
+    }
+    _current = next;
+  }
+}
+
 /// Sustained pressure in Flutter's build/raster stages, not GPU completion or
 /// display presentation. The stages are pipelined, so each is compared with the
 /// budget independently; their durations must not be added together.

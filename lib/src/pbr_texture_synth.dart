@@ -68,6 +68,12 @@ enum PbrSurface {
   /// hull bays, recessed vent louvers, diagonal hazard chevrons, and structural
   /// beam flange) enabling modular worlds to share one batched material.
   sciFiTrimSheet,
+
+  /// Longitudinal succulent ribs with staggered, soft areoles.
+  cactus,
+
+  /// Eroded sandstone with mineral bands and a low-gloss grain.
+  sandstone,
 }
 
 /// Everything a generator needs, in plain values so it crosses isolates.
@@ -84,6 +90,27 @@ class PbrTextureRequest {
   }) : assert(size >= 8 && size <= 2048),
        assert(repeats >= 1 && repeats <= 16),
        assert(toksvigStrength >= 0.0 && toksvigStrength <= 2.0);
+
+  /// One wrap around a stem (U), with V following its length. The mean
+  /// albedo approximates linear RGB (0.15, 0.38, 0.22) for untextured LODs.
+  const PbrTextureRequest.cactus({int size = 256, int seed = 56})
+    : this(
+        PbrSurface.cactus,
+        size: size,
+        seed: seed,
+        primary: 0xFF86BB98,
+        secondary: 0xFF4C8764,
+      );
+
+  /// Warm sediment, calibrated for two horizontal wraps per outcrop.
+  const PbrTextureRequest.sandstone({int size = 256, int seed = 54})
+    : this(
+        PbrSurface.sandstone,
+        size: size,
+        seed: seed,
+        primary: 0xFFBA9267,
+        secondary: 0xFF493321,
+      );
 
   final PbrSurface surface;
 
@@ -205,6 +232,10 @@ abstract final class PbrTextureSynth {
         _gasGiantBands(field);
       case PbrSurface.sciFiTrimSheet:
         _sciFiTrimSheet(field);
+      case PbrSurface.cactus:
+        _cactus(field);
+      case PbrSurface.sandstone:
+        _sandstone(field);
     }
     final normal = field.normalBytes(request.reliefStrength);
     final orm = request.toksvigStrength > 0.0
@@ -465,6 +496,63 @@ abstract final class PbrTextureSynth {
       px.albedo = _Rgb.lerp(green, dry, dryness).scaled(0.85 + 0.3 * blades);
       px.roughness = 0.9 + 0.1 * blades;
       px.ao = (0.62 + 0.22 * mounds + 0.16 * blades).clamp(0.55, 1.0);
+    });
+  }
+
+  static void _cactus(_Field f) {
+    final r = f.request;
+    final crest = _Rgb.of(r.primary);
+    final groove = _Rgb.of(r.secondary);
+    const wool = _Rgb(.88, .79, .54);
+    final ribs = 10 * r.repeats;
+    final rows = 13 * r.repeats;
+    f.each((u, v, px) {
+      // Slightly wander the ribs without breaking the circumferential seam.
+      final drift = f.noise(u, v, 4 * r.repeats, 31) - .5;
+      final phase = u * ribs + .12 * drift;
+      final column = phase.floor() % ribs;
+      final x = phase - phase.floor() - .5;
+      final ridge = .5 + .5 * math.cos(2 * math.pi * x);
+
+      // Each crest has a staggered chain of soft wool pads. Wrap the cell
+      // indices too, so the height, albedo and roughness tile together.
+      final row = v * rows + f.hash(column, 0, 37);
+      final y = row - row.floor() - .5;
+      final variation = f.hash(column, row.floor() % rows, 41) - .5;
+      final dy = (y + .22 * variation) * 1.25;
+      final pad = 1.0 - _smoothstep(.001, .021, x * x + dy * dy);
+      final fleck = f.fbm(u, v, octaves: 3, cells: 18 * r.repeats) - .5;
+      final skin = _Rgb.lerp(
+        groove,
+        crest,
+        .16 + .76 * ridge,
+      ).scaled(1 + .12 * drift + .16 * fleck);
+      px.height = .18 + .58 * ridge + .13 * pad + .055 * fleck;
+      px.albedo = _Rgb.lerp(skin, wool, pad * (.72 + .24 * variation));
+      px.roughness = .78 - .12 * ridge + .08 * fleck + .18 * pad;
+      px.ao = .86 + .14 * ridge;
+    });
+  }
+
+  static void _sandstone(_Field f) {
+    final r = f.request;
+    final light = _Rgb.of(r.primary);
+    final dark = _Rgb.of(r.secondary);
+    f.each((u, v, px) {
+      final outcrop = f.fbm(u, v, octaves: 4, cells: 3 * r.repeats) - .5;
+      final grains = f.fbm(u, v, octaves: 3, cells: 35 * r.repeats) - .5;
+      // Warp the strata using low-frequency, periodic noise. Avoid sharp
+      // contour lines, particularly on devices sampling only the base mip.
+      final warp = f.noise(u, v, 2 * r.repeats, 43) - .5;
+      final h = v * r.repeats + .17 * warp + .038 * outcrop;
+      final band = math.sin(h * 8 * math.pi);
+      final bedding = math.sin(h * 22 * math.pi + band);
+      final silt = .11 * band + .055 * bedding;
+      final tone = (.51 + .62 * outcrop + silt + .23 * grains).clamp(0.0, 1.0);
+      px.albedo = _Rgb.lerp(dark, light, tone);
+      px.height = .5 + .54 * outcrop + .58 * silt + .13 * grains;
+      px.roughness = .87 - .08 * outcrop + .11 * grains;
+      px.ao = .83 + .17 * tone;
     });
   }
 

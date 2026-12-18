@@ -5,12 +5,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../src/vr_hand_laser.dart';
+import 'vr_hand_hold_visual_state.dart';
+
 /// Metadata tag placed on the 3D scene's background touch-drag listener
 /// (`StereoSceneView`) so [VrHandWidgetPinchDispatcher] can distinguish
 /// interactive Flutter UI widgets/menus layered above the 3D scene from the
 /// bare background 3D viewport (preventing double-firing on 3D objects).
-const Object vrSceneBackgroundSurfaceMarker =
-    _VrSceneBackgroundSurfaceMarker();
+const Object vrSceneBackgroundSurfaceMarker = _VrSceneBackgroundSurfaceMarker();
 
 final class _VrSceneBackgroundSurfaceMarker {
   const _VrSceneBackgroundSurfaceMarker();
@@ -32,45 +34,57 @@ class VrHandWidgetPinchDispatcher {
   final Duration cooldown;
   final int pointerDeviceId;
 
+  // A lost hand or newly opened panel must observe an open hand before it
+  // can begin a click. Releasing the hold that opened a menu is not a click.
   bool _wasPinching = false;
+  bool _needsOpen = true;
+  int? _lastCapture;
+  int? _began;
+  Offset? _origin;
+  RenderObject? _target;
+
+  bool indexDown(double strength) =>
+      strength.isFinite &&
+      strength >=
+          (_wasPinching
+              ? VrHandLaserAim.openStrength
+              : VrHandLaserAim.closeStrength);
+
   DateTime? _lastTapAt;
   bool _deviceAdded = false;
   int _nextPointer;
 
   /// Returns `true` when [globalPosition] hits an interactive Flutter widget
   /// layered above the 3D scene background.
-  bool hasInteractiveWidgetAt(
-    Offset globalPosition, {
-    int? viewId,
-  }) {
+  bool hasInteractiveWidgetAt(Offset globalPosition, {int? viewId}) {
+    return _targetAt(globalPosition, viewId) != null;
+  }
+
+  RenderObject? _targetAt(Offset position, int? viewId) {
     final binding = WidgetsBinding.instance;
-    final resolvedViewId =
-        viewId ?? binding.platformDispatcher.implicitView?.viewId;
-    if (resolvedViewId == null) return false;
+    final resolved = viewId ?? binding.platformDispatcher.implicitView?.viewId;
+    if (resolved == null) return null;
     final result = HitTestResult();
-    binding.hitTestInView(result, globalPosition, resolvedViewId);
-    var foundListener = false;
+    binding.hitTestInView(result, position, resolved);
+    RenderObject? hit;
     for (final entry in result.path) {
       final target = entry.target;
       if (target is RenderMetaData &&
-          identical(target.metaData, vrSceneBackgroundSurfaceMarker)) {
-        // Reached the marked 3D viewport background without hitting an
-        // interactive Flutter widget layered above it.
-        return false;
-      }
+          identical(target.metaData, vrSceneBackgroundSurfaceMarker))
+        return null;
       if (target is RenderPointerListener &&
           (target.onPointerDown != null || target.onPointerUp != null)) {
-        foundListener = true;
+        hit ??= target;
       } else if (target is RenderSemanticsGestureHandler &&
           target.onTap != null) {
-        foundListener = true;
+        hit ??= target;
       }
     }
-    return foundListener;
+    return hit;
   }
 
-  /// Processes a frame's pinch state. Returns `true` if a synthetic Flutter
-  /// widget tap was dispatched at [globalPosition].
+  /// Returns true only when a short, stationary index pinch opens over the
+  /// same Flutter control. The caller may pass the sensor's monotonic time.
   bool updatePinch({
     required bool isPinching,
     required Offset? globalPosition,
@@ -78,32 +92,60 @@ class VrHandWidgetPinchDispatcher {
     bool enableHaptics = true,
     int? viewId,
     DateTime? now,
+    int? captureTimestampMicros,
   }) {
-    if (suppressed || globalPosition == null) {
-      _wasPinching = isPinching;
+    if (suppressed) {
+      reset();
       return false;
     }
-    final risingEdge = isPinching && !_wasPinching;
-    _wasPinching = isPinching;
-    if (!risingEdge) return false;
-
     final ts = now ?? DateTime.now();
-    if (_lastTapAt != null && ts.difference(_lastTapAt!) < cooldown) {
+    final stamp = captureTimestampMicros ?? ts.microsecondsSinceEpoch;
+    final previous = _lastCapture;
+    if (captureTimestampMicros != null && previous != null) {
+      if (stamp <= previous) return false;
+      if (stamp - previous >= 250000) reset();
+    }
+    _lastCapture = stamp;
+    final wasDown = _wasPinching;
+    _wasPinching = isPinching;
+    if (_needsOpen) {
+      _needsOpen = isPinching;
       return false;
     }
-    if (!hasInteractiveWidgetAt(globalPosition, viewId: viewId)) {
+    if (!wasDown && isPinching) {
+      _target = globalPosition == null
+          ? null
+          : _targetAt(globalPosition, viewId);
+      _origin = globalPosition;
+      _began = stamp;
       return false;
     }
+    final target = _target;
+    if (!wasDown || target == null) return false;
+    if (globalPosition == null ||
+        stamp - _began! >= vrHandIndexHoldDuration.inMicroseconds ||
+        (globalPosition - _origin!).distanceSquared > kTouchSlop * kTouchSlop ||
+        !identical(_targetAt(globalPosition, viewId), target)) {
+      _target = null;
+      return false;
+    }
+    if (isPinching) return false;
+    _target = null;
+    if (_lastTapAt != null && ts.difference(_lastTapAt!) < cooldown)
+      return false;
     _lastTapAt = ts;
     _dispatchSyntheticTap(globalPosition, viewId: viewId);
-    if (enableHaptics) {
-      unawaited(HapticFeedback.selectionClick());
-    }
+    if (enableHaptics) unawaited(HapticFeedback.selectionClick());
     return true;
   }
 
   void reset() {
     _wasPinching = false;
+    _needsOpen = true;
+    _lastCapture = null;
+    _target = null;
+    _origin = null;
+    _began = null;
   }
 
   void _dispatchSyntheticTap(Offset globalPosition, {int? viewId}) {

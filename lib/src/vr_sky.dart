@@ -179,7 +179,14 @@ abstract final class VrSky {
       completer.complete,
     );
     final image = await completer.future;
-    return EnvironmentMap.fromUIImages(radianceImage: image);
+    try {
+      return await EnvironmentMap.fromUIImages(
+        radianceImage: image,
+        diffuseSphericalHarmonics: request.diffuseLightCoefficients(),
+      );
+    } finally {
+      image.dispose();
+    }
   }
 
   @visibleForTesting
@@ -198,6 +205,7 @@ class VrStarfieldRequest {
     this.nebulaTint = 0xFF3A2C6E,
     this.milkyWay = 0.6,
     this.horizonGlow = 0.0,
+    this.ambientRadiance,
   });
 
   final int width;
@@ -219,6 +227,21 @@ class VrStarfieldRequest {
   /// A faint warm glow just above the horizon (a city, a planet's limb).
   final double horizonGlow;
 
+  /// Optional uniform diffuse fill in linear RGB, independent of visible stars
+  /// and their reflections. Null derives diffuse light from the sky image.
+  final ({double r, double g, double b})? ambientRadiance;
+
+  List<vm.Vector3>? diffuseLightCoefficients() {
+    final ambient = ambientRadiance;
+    if (ambient == null) return null;
+    // The constant (l=0) spherical harmonic has this basis value in all directions.
+    const sh0 = 0.28209479177387814;
+    return [
+      vm.Vector3(ambient.r / sh0, ambient.g / sh0, ambient.b / sh0),
+      for (var i = 1; i < 9; i++) vm.Vector3.zero(),
+    ];
+  }
+
   @override
   bool operator ==(Object other) =>
       other is VrStarfieldRequest &&
@@ -229,7 +252,8 @@ class VrStarfieldRequest {
       other.nebula == nebula &&
       other.nebulaTint == nebulaTint &&
       other.milkyWay == milkyWay &&
-      other.horizonGlow == horizonGlow;
+      other.horizonGlow == horizonGlow &&
+      other.ambientRadiance == ambientRadiance;
 
   @override
   int get hashCode => Object.hash(
@@ -241,6 +265,7 @@ class VrStarfieldRequest {
     nebulaTint,
     milkyWay,
     horizonGlow,
+    ambientRadiance,
   );
 }
 

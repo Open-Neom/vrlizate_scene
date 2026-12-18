@@ -139,10 +139,12 @@ void main() {
       required bool pinching,
       vm.Vector3? tipHeadRel,
       List<vm.Vector3>? landmarks21,
+      int? timestampMicros,
     }) {
       final rel = tipHeadRel ?? vm.Vector3(0.0, 0.0, -0.50);
       return VrTrackedHandsSnapshot(
-        timestampMicros: DateTime.now().microsecondsSinceEpoch,
+        timestampMicros:
+            timestampMicros ?? DateTime.now().microsecondsSinceEpoch,
         right: VrTrackedHandSample(
           confidence: 0.94,
           headRelativeMeters: rel,
@@ -159,100 +161,109 @@ void main() {
       );
     }
 
-    testWidgets(
-      'Index Pinch taps Flutter widget above marked 3D scene and ignores bare 3D space',
-      (tester) async {
-        var buttonTaps = 0;
-        var bgTaps = 0;
-        Offset? lastPinchTap;
+    for (final stereo in [false, true]) {
+      testWidgets(
+        'Index pinch selects one Flutter action on release (stereo=$stereo)',
+        (tester) async {
+          var buttonTaps = 0;
+          var bgTaps = 0;
+          Offset? lastPinchTap;
 
-        final handsNotifier = ValueNotifier<VrTrackedHandsSnapshot>(
-          makeHands(pinching: false, tipHeadRel: vm.Vector3(0.0, 0.0, -0.50)),
-        );
+          var stamp = 1000000;
+          final center = vm.Vector3(0, 0, -.5);
+          final edge = vm.Vector3(-.32, .14, -.5);
+          final handsNotifier = ValueNotifier<VrTrackedHandsSnapshot>(
+            makeHands(
+              pinching: false,
+              tipHeadRel: center,
+              timestampMicros: stamp,
+            ),
+          );
 
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SizedBox(
-                width: 800,
-                height: 400,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Marked bare 3D scene viewport background
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => bgTaps++,
-                      child: const MetaData(
-                        metaData: vrSceneBackgroundSurfaceMarker,
-                        behavior: HitTestBehavior.translucent,
-                        child: SizedBox.expand(),
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SizedBox(
+                  width: 800,
+                  height: 400,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Marked bare 3D scene viewport background
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => bgTaps++,
+                        child: const MetaData(
+                          metaData: vrSceneBackgroundSurfaceMarker,
+                          behavior: HitTestBehavior.translucent,
+                          child: SizedBox.expand(),
+                        ),
                       ),
-                    ),
-                    // Interactive widget centered directly at (0, 0, -0.50) -> screen center
-                    Center(
-                      child: ElevatedButton(
-                        key: const ValueKey('pinch_target_btn'),
-                        onPressed: () => buttonTaps++,
-                        child: const Text('Seleccionar'),
-                      ),
-                    ),
-                    // Volumetric hands + universal pinch dispatcher overlay
-                    ValueListenableBuilder<VrTrackedHandsSnapshot>(
-                      valueListenable: handsNotifier,
-                      builder: (context, hands, _) =>
-                          VrMixedRealityHandsAndPaintOverlay(
-                            stereoSplit: false,
-                            trackedHands: hands,
-                            handStyle: VrHandVisualStyle.fromAvatar(
-                              VrAvatarAppearance(
-                                species: VrAvatarSpecies.robot,
+                      Row(
+                        children: [
+                          for (var eye = 0; eye < (stereo ? 2 : 1); eye++)
+                            Expanded(
+                              child: Center(
+                                child: ElevatedButton(
+                                  onPressed: () => buttonTaps++,
+                                  child: const Text('Seleccionar'),
+                                ),
                               ),
                             ),
-                            enableWidgetPinchSelection: true,
-                            onWidgetPinchTap: (pos) => lastPinchTap = pos,
-                          ),
-                    ),
-                  ],
+                        ],
+                      ),
+                      // Volumetric hands + universal pinch dispatcher overlay
+                      ValueListenableBuilder<VrTrackedHandsSnapshot>(
+                        valueListenable: handsNotifier,
+                        builder: (context, hands, _) =>
+                            VrMixedRealityHandsAndPaintOverlay(
+                              stereoSplit: stereo,
+                              trackedHands: hands,
+                              handStyle: VrHandVisualStyle.fromAvatar(
+                                VrAvatarAppearance(
+                                  species: VrAvatarSpecies.robot,
+                                ),
+                              ),
+                              enableWidgetPinchSelection: true,
+                              onWidgetPinchTap: (pos) => lastPinchTap = pos,
+                            ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-        await tester.pump();
+          );
+          await tester.pump();
 
-        // 1. Pinch right over the centered button -> triggers onPressed!
-        handsNotifier.value = makeHands(
-          pinching: true,
-          tipHeadRel: vm.Vector3(0.0, 0.0, -0.50),
-        );
-        await tester.pump();
-        await tester.pump();
+          Future<void> frame(bool closed, vm.Vector3 tip) async {
+            stamp += 100000;
+            handsNotifier.value = makeHands(
+              pinching: closed,
+              tipHeadRel: tip,
+              timestampMicros: stamp,
+            );
+            await tester.pump();
+            await tester.pump();
+          }
 
-        expect(buttonTaps, 1);
-        expect(bgTaps, 0);
-        expect(lastPinchTap, isNotNull);
+          await frame(true, center);
+          expect(buttonTaps, 0);
+          expect(lastPinchTap, isNull);
+          await frame(false, center);
+          expect(buttonTaps, 1);
+          expect(lastPinchTap, isNotNull);
 
-        // 2. Release pinch, move hand off the button onto bare 3D scene corner, and pinch.
-        handsNotifier.value = makeHands(
-          pinching: false,
-          tipHeadRel: vm.Vector3(-0.32, 0.14, -0.50),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-
-        handsNotifier.value = makeHands(
-          pinching: true,
-          tipHeadRel: vm.Vector3(-0.32, 0.14, -0.50),
-        );
-        await tester.pump();
-        await tester.pump();
-
-        // Must NOT fire on bare 3D background or re-fire the button!
-        expect(buttonTaps, 1);
-        expect(bgTaps, 0);
-      },
-    );
+          await frame(false, edge);
+          await frame(true, edge);
+          await frame(false, edge);
+          expect(buttonTaps, 1);
+          expect(bgTaps, 0);
+          await tester.pumpWidget(const SizedBox());
+          handsNotifier.dispose();
+        },
+      );
+    }
 
     testWidgets(
       'NEON-036: renders in-hand holographic Menu charging card and Double-Pinch Back ring cleanly',

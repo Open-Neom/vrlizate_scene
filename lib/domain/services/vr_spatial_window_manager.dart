@@ -219,6 +219,7 @@ class VrSpatialWindowManager extends ChangeNotifier {
     required vm.Vector3 viewerEye,
     Iterable<VrRoomPlane> planes = const [],
     bool allowWallSnap = true,
+    bool constrainToRoomHeight = true,
   }) {
     final current = _windows[id];
     if (current == null) return null;
@@ -241,7 +242,7 @@ class VrSpatialWindowManager extends ChangeNotifier {
           );
 
     final pos = snap.position;
-    final clampedY = pos.y.clamp(0.75, 3.30);
+    final clampedY = constrainToRoomHeight ? pos.y.clamp(0.75, 3.30) : pos.y;
     final finalPos = vm.Vector3(pos.x, clampedY, pos.z);
     final dir = snap.facingDirection;
     final yaw = math.atan2(-dir.x, -dir.z);
