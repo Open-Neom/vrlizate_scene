@@ -138,4 +138,56 @@ void main() {
 
     hands.dispose();
   });
+
+  test('wristOrientation rotates palm and fingers in 3D with zero Matrix4 allocations', () {
+    final root = Node();
+    final hands = SimulatedHandVisuals(
+      root,
+      const Color(0xFF00E5FF),
+      meshBuilder: emptyMesh,
+    );
+    final nodes = root.children.toList(growable: false);
+    final initialTransforms = nodes.map((n) => n.localTransform).toList();
+    final eye = vm.Vector3(0, 1.6, 0);
+    final headRot = vm.Quaternion.identity();
+
+    hands.update(
+      eye,
+      headRot,
+      0.0,
+      trackedHands: VrTrackedHandsSnapshot(
+        timestampMicros: 1000,
+        right: VrTrackedHandSample(
+          headRelativeMeters: vm.Vector3(0.20, -0.20, -0.55),
+          wristOrientation: vm.Quaternion.identity(),
+          confidence: 0.92,
+        ),
+      ),
+    );
+    final fingerBefore = nodes[1].position.clone();
+
+    hands.update(
+      eye,
+      headRot,
+      0.016,
+      trackedHands: VrTrackedHandsSnapshot(
+        timestampMicros: 17000,
+        right: VrTrackedHandSample(
+          headRelativeMeters: vm.Vector3(0.20, -0.20, -0.55),
+          wristOrientation: vm.Quaternion.axisAngle(
+            vm.Vector3(0, 0, 1),
+            pi / 2,
+          ),
+          confidence: 0.92,
+        ),
+      ),
+    );
+    final fingerAfter = nodes[1].position.clone();
+
+    expect(fingerAfter.distanceTo(fingerBefore), greaterThan(0.015));
+    for (var i = 0; i < nodes.length; i++) {
+      expect(nodes[i].localTransform, same(initialTransforms[i]));
+    }
+    hands.dispose();
+  });
 }

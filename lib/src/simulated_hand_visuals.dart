@@ -107,6 +107,8 @@ class SimulatedHandVisuals {
   final List<vm.Vector3?> _smoothedRelBySide = <vm.Vector3?>[null, null];
   final vm.Vector3 _handCenter = vm.Vector3.zero();
   final vm.Vector3 _position = vm.Vector3.zero();
+  final vm.Vector3 _unitScale = vm.Vector3.all(1.0);
+  final vm.Quaternion _handWorldRot = vm.Quaternion.identity();
 
   static const _fingerOffsets = [
     (-0.028, 0.004, -0.032),
@@ -233,7 +235,19 @@ class SimulatedHandVisuals {
 
       orientation.rotate(_handCenter);
       _handCenter.add(eye);
-      _nodes[base].position = _handCenter;
+      final wristRot = isTracked ? sample.wristOrientation : null;
+      if (wristRot != null) {
+        _handWorldRot
+          ..setFrom(orientation * wristRot)
+          ..normalize();
+      } else {
+        _handWorldRot.setFrom(orientation);
+      }
+      _nodes[base].localTransform.setFromTranslationRotationScale(
+        _handCenter,
+        _handWorldRot,
+        _unitScale,
+      );
 
       final pinch = isTracked ? sample.pinchStrength.clamp(0.0, 1.0) : 0.0;
       for (var finger = 0; finger < _fingerOffsets.length; finger++) {
@@ -249,9 +263,13 @@ class SimulatedHandVisuals {
           offset.$2 + flex,
           offset.$3 + pinchPullZ,
         );
-        orientation.rotate(_position);
+        _handWorldRot.rotate(_position);
         _position.add(_handCenter);
-        _nodes[base + 1 + finger].position = _position;
+        _nodes[base + 1 + finger].localTransform.setFromTranslationRotationScale(
+          _position,
+          _handWorldRot,
+          _unitScale,
+        );
       }
 
       _position.setValues(
@@ -259,9 +277,13 @@ class SimulatedHandVisuals {
         0.007 - 0.008 * pinch,
         -0.048 + 0.014 * pinch,
       );
-      orientation.rotate(_position);
+      _handWorldRot.rotate(_position);
       _position.add(_handCenter);
-      _nodes[base + 6].position = _position;
+      _nodes[base + 6].localTransform.setFromTranslationRotationScale(
+        _position,
+        _handWorldRot,
+        _unitScale,
+      );
     }
   }
 

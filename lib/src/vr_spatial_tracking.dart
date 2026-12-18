@@ -116,6 +116,7 @@ class VrTrackedHandSample {
     bool hasMeasuredTip = true,
     double? palmDepthMeters,
     vm.Vector3? velocityMetersPerSec,
+    vm.Quaternion? wristOrientation,
     required this.confidence,
     this.captureTimestampMicros,
     this.holdCaptureTimestampMicros,
@@ -155,6 +156,12 @@ class VrTrackedHandSample {
            : (-headRelativeMeters.z).abs(),
        _velocityMetersPerSec =
            velocityMetersPerSec?.clone() ?? vm.Vector3.zero(),
+       _wristOrientation =
+           wristOrientation != null &&
+               wristOrientation.length2.isFinite &&
+               wristOrientation.length2 > 1e-12
+           ? (wristOrientation.clone()..normalize())
+           : null,
        fingerPinchStrengths = Map<VrPinchFinger, double>.unmodifiable(
          fingerPinchStrengths,
        ),
@@ -193,6 +200,7 @@ class VrTrackedHandSample {
             ? sample._primaryTip + delta
             : sample._primaryTip,
         _velocityMetersPerSec = sample._velocityMetersPerSec,
+        _wristOrientation = sample._wristOrientation,
         palmDepthMeters = (sample._headRelativeMeters.z + delta.z).abs(),
         captureTimestampMicros = sample.captureTimestampMicros,
         holdCaptureTimestampMicros = sample.holdCaptureTimestampMicros,
@@ -213,6 +221,12 @@ class VrTrackedHandSample {
   final vm.Vector3 _pinchTipHeadRelativeMeters;
   final vm.Vector3? _primaryTip;
   final vm.Vector3 _velocityMetersPerSec;
+  final vm.Quaternion? _wristOrientation;
+
+  /// Optional live 6-axis wrist rotation quaternion in head-relative VR space
+  /// (e.g. from LinYuvo KS31-04 Dual-IMU), used by [SimulatedHandVisuals] to
+  /// pitch, yaw, and barrel-roll the sculpted 3D hand in real time.
+  vm.Quaternion? get wristOrientation => _wristOrientation?.clone();
 
   /// Estimated or measured metric distance from the visor camera to this hand's
   /// palm in meters (`~0.24..1.45 m`), derived from ARCore depth and/or live
