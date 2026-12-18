@@ -404,19 +404,32 @@ void paintVrHandLaser(Canvas canvas, Size size, Offset start, Offset end) {
   if (!start.isFinite || !end.isFinite) return;
   canvas.save();
   canvas.clipRect(Offset.zero & size);
-  final paint = Paint()
-    ..color = const Color(0xC38DECF3)
-    ..strokeWidth = 2.0
+  final glowPaint = Paint()
+    ..color = const Color(0x5500E5FF)
+    ..strokeWidth = 6.0
+    ..strokeCap = StrokeCap.round
+    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0);
+  final beamPaint = Paint()
+    ..color = const Color(0xE674F9FF)
+    ..strokeWidth = 2.2
     ..strokeCap = StrokeCap.round;
-  canvas.drawLine(start, end, paint);
-  canvas.drawCircle(end, 3, paint..color = const Color(0xE6DCFCFF));
+  final corePaint = Paint()
+    ..color = const Color(0xF5FFFFFF)
+    ..strokeWidth = 1.0
+    ..strokeCap = StrokeCap.round;
+  canvas.drawLine(start, end, glowPaint);
+  canvas.drawLine(start, end, beamPaint);
+  canvas.drawLine(start, end, corePaint);
+  canvas.drawCircle(end, 5.5, glowPaint);
+  canvas.drawCircle(end, 3.2, Paint()..color = const Color(0xF5E0FFFF));
   if ((end - start).distanceSquared < 144) {
     canvas.drawCircle(
       end,
-      6.0,
-      paint
+      6.5,
+      Paint()
+        ..color = const Color(0xD98DECF3)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
+        ..strokeWidth = 1.6,
     );
   }
   canvas.restore();

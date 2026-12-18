@@ -151,6 +151,7 @@ class StereoSceneView extends StatefulWidget {
     this.showReticle = true,
     this.showHomeControl = vrSceneDefaultShowHomeControl,
     this.showControllerFeedback = true,
+    this.showGamepadLaserBeam = true,
     this.quality,
     this.fixedFoveation,
     this.sgsrUpscale,
@@ -363,6 +364,13 @@ class StereoSceneView extends StatefulWidget {
   /// Whether to allocate and draw the controller's 3D status overlay.
   /// Input drivers, controller events and pointer interaction remain active.
   final bool showControllerFeedback;
+
+  /// Draws a luminous stereoscopic laser beam from the user's right hand to
+  /// the 3D pointer hit whenever a hardware controller (e.g. LinYuvo KS31-04
+  /// `ZR` laser) is actively pointing. Hosts that render their own 3D mesh
+  /// beam (such as `VirtualHomeScene`) may set this to `false`; the overlay
+  /// laser still automatically activates over floating World Panels.
+  final bool showGamepadLaserBeam;
 
   /// Quality preset; when null a conservative preset is selected.
   final VrQualityPreset? quality;
@@ -1310,6 +1318,13 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
               handLaserFocused = true;
             }
           }
+        } else if (_input.state.pointerSource == VrInputSource.gamepad &&
+            (view.showGamepadLaserBeam || _worldPanel.isOpen)) {
+          _worldLaserStart =
+              _rig.eyeCenter +
+              _rig.screenRight * 0.20 +
+              _rig.up * -0.26 +
+              _rig.forward * 0.28;
         }
       }
       String? id;
@@ -2739,9 +2754,13 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
                       pointerRepaint: _pointerRepaint,
                       pointerPosition: _readPointerPosition,
                       handLaserStart: () =>
-                          _input.state.pointerSource ==
-                                  VrInputSource.cameraHand &&
-                              _handLaser?.cameraProjection == null
+                          (_input.state.pointerSource ==
+                                      VrInputSource.cameraHand &&
+                                  _handLaser?.cameraProjection == null) ||
+                              (_input.state.pointerSource ==
+                                      VrInputSource.gamepad &&
+                                  (view.showGamepadLaserBeam ||
+                                      _worldPanel.isOpen))
                           ? _worldLaserStart
                           : null,
                       isGazeSuppressed: _hideManualReticle,
