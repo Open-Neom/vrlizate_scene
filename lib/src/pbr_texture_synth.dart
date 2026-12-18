@@ -74,6 +74,24 @@ enum PbrSurface {
 
   /// Eroded sandstone with mineral bands and a low-gloss grain.
   sandstone,
+
+  /// Faceted Voronoi ice / gemstone crystal with glossy faces and frosted veins.
+  voronoiCrystal,
+
+  /// Cooled dark basalt plates split by incandescent Voronoi magma cracks.
+  magmaCracks,
+
+  /// Weathered medieval cobblestones with organic moss filling damp joints.
+  mossyCobble,
+
+  /// Deep vertical furrowed tree bark with fibrous grain and wood knots.
+  treeBark,
+
+  /// Anisotropic brushed champagne-gold / bronze alloy with fine micro-scratches.
+  brushedGold,
+
+  /// Cyberpunk anodized slate with orthogonal metallic traces and glowing vias.
+  circuitNeon,
 }
 
 /// Everything a generator needs, in plain values so it crosses isolates.
@@ -236,6 +254,18 @@ abstract final class PbrTextureSynth {
         _cactus(field);
       case PbrSurface.sandstone:
         _sandstone(field);
+      case PbrSurface.voronoiCrystal:
+        _voronoiCrystal(field);
+      case PbrSurface.magmaCracks:
+        _magmaCracks(field);
+      case PbrSurface.mossyCobble:
+        _mossyCobble(field);
+      case PbrSurface.treeBark:
+        _treeBark(field);
+      case PbrSurface.brushedGold:
+        _brushedGold(field);
+      case PbrSurface.circuitNeon:
+        _circuitNeon(field);
     }
     final normal = field.normalBytes(request.reliefStrength);
     final orm = request.toksvigStrength > 0.0
@@ -971,6 +1001,133 @@ abstract final class PbrTextureSynth {
     });
   }
 
+  static void _voronoiCrystal(_Field f) {
+    final base = _Rgb.of(f.request.primary);
+    final vein = _Rgb.of(f.request.secondary);
+    final cells = math.max(3, f.request.repeats);
+    f.each((u, v, px) {
+      final cell = f.voronoi(u, v, cells, 610);
+      final edge = _smoothstep(0.02, 0.14, cell.edge);
+      final facet = 0.78 + 0.34 * cell.cellId;
+      final sparkle = f.fbm(u, v, octaves: 3, cells: cells * 3);
+      px.height = 0.25 + 0.65 * edge * (0.75 + 0.25 * cell.cellId) + 0.10 * sparkle;
+      final crystalRgb = base.scaled(facet);
+      px.albedo = _Rgb.lerp(vein, crystalRgb, edge);
+      px.roughness = 0.14 + 0.34 * (1.0 - edge) + 0.08 * sparkle;
+      px.metallic = 0.08 + 0.14 * edge;
+      px.ao = 0.72 + 0.28 * edge;
+    });
+  }
+
+  static void _magmaCracks(_Field f) {
+    final rock = _Rgb.of(f.request.primary);
+    final magma = _Rgb.of(f.request.secondary);
+    final cells = math.max(3, f.request.repeats);
+    f.each((u, v, px) {
+      final warpU = (u + (f.fbm(u, v, octaves: 3, cells: cells * 2) - 0.5) * 0.06) % 1.0;
+      final warpV = (v + (f.fbm(u + 0.37, v + 0.19, octaves: 3, cells: cells * 2) - 0.5) * 0.06) % 1.0;
+      final cell = f.voronoi(warpU < 0 ? warpU + 1.0 : warpU, warpV < 0 ? warpV + 1.0 : warpV, cells, 720);
+      final plate = _smoothstep(0.03, 0.15, cell.edge);
+      final rockGrain = f.fbm(u, v, octaves: 4, cells: cells * 4);
+      final glowHeat = 1.0 - _smoothstep(0.0, 0.16, cell.edge);
+      px.height = 0.12 + 0.72 * plate + 0.16 * rockGrain;
+      final basalt = rock.scaled(0.70 + 0.40 * rockGrain);
+      final molten = magma.scaled(1.15 + 0.25 * (1.0 - cell.edge));
+      px.albedo = _Rgb.lerp(basalt, molten, glowHeat);
+      px.roughness = 0.88 - 0.64 * glowHeat;
+      px.metallic = 0.06;
+      px.ao = 0.55 + 0.45 * plate;
+    });
+  }
+
+  static void _mossyCobble(_Field f) {
+    final stone = _Rgb.of(f.request.primary);
+    final moss = _Rgb.of(f.request.secondary);
+    final cells = math.max(4, f.request.repeats);
+    f.each((u, v, px) {
+      final cell = f.voronoi(u, v, cells, 830);
+      final cobble = _smoothstep(0.05, 0.19, cell.edge);
+      final grain = f.fbm(u, v, octaves: 4, cells: cells * 3);
+      final mossPatch = _smoothstep(0.35, 0.72, f.fbm(u + 0.13, v + 0.41, octaves: 3, cells: cells));
+      final mossMask = ((1.0 - cobble) * 0.9 + mossPatch * (1.0 - cobble * 0.65)).clamp(0.0, 1.0);
+      px.height = 0.18 + 0.68 * cobble + 0.14 * grain;
+      final stoneCol = stone.scaled(0.76 + 0.34 * cell.cellId + 0.10 * (grain - 0.5));
+      final mossCol = moss.scaled(0.78 + 0.38 * grain);
+      px.albedo = _Rgb.lerp(stoneCol, mossCol, mossMask);
+      px.roughness = 0.74 + 0.20 * mossMask;
+      px.metallic = 0.02;
+      px.ao = 0.48 + 0.52 * cobble;
+    });
+  }
+
+  static void _treeBark(_Field f) {
+    final ridge = _Rgb.of(f.request.primary);
+    final furrow = _Rgb.of(f.request.secondary);
+    final cells = math.max(4, f.request.repeats);
+    f.each((u, v, px) {
+      // Stretch vertically so bark ridges run along the trunk height (V axis).
+      final warp = (f.fbm(u, v, octaves: 3, cells: cells) - 0.5) * 0.09;
+      final uWarped = (u + warp) % 1.0;
+      final uSafe = uWarped < 0 ? uWarped + 1.0 : uWarped;
+      final major = f.fbm(uSafe, v * 0.25, octaves: 4, cells: cells * 3);
+      final fibers = f.noise(uSafe, v, cells * 8, 910);
+      final ridgeMask = _smoothstep(0.30, 0.74, major);
+      px.height = 0.14 + 0.74 * ridgeMask + 0.12 * fibers;
+      px.albedo = _Rgb.lerp(furrow, ridge, ridgeMask).scaled(0.84 + 0.26 * fibers);
+      px.roughness = 0.94 - 0.14 * ridgeMask;
+      px.metallic = 0.0;
+      px.ao = 0.44 + 0.56 * ridgeMask;
+    });
+  }
+
+  static void _brushedGold(_Field f) {
+    final gold = _Rgb.of(f.request.primary);
+    final shadow = _Rgb.of(f.request.secondary);
+    final streaks = math.max(8, f.request.repeats * 4);
+    f.each((u, v, px) {
+      // Fine horizontal anisotropic brushing streaks.
+      final brush = f.noise(u * 0.125, v, streaks * 3, 940);
+      final micro = f.fbm(u * 0.25, v, octaves: 3, cells: streaks);
+      final sheen = 0.45 * brush + 0.55 * micro;
+      px.height = 0.42 + 0.16 * sheen;
+      px.albedo = _Rgb.lerp(shadow, gold, 0.35 + 0.65 * sheen);
+      px.roughness = 0.20 + 0.16 * (1.0 - sheen);
+      px.metallic = 0.94;
+      px.ao = 0.90 + 0.10 * sheen;
+    });
+  }
+
+  static void _circuitNeon(_Field f) {
+    final board = _Rgb.of(f.request.primary);
+    final trace = _Rgb.of(f.request.secondary);
+    final grid = math.max(4, f.request.repeats);
+    f.each((u, v, px) {
+      final gx = u * grid;
+      final gy = v * grid;
+      final ix = gx.floor();
+      final iy = gy.floor();
+      final fx = gx - ix;
+      final fy = gy - iy;
+      final h = f.hash(ix % grid, iy % grid, 980);
+      final diag = ((fx - fy).abs() < 0.065) && h > 0.52;
+      final horiz = (fy - 0.5).abs() < 0.055 && h <= 0.68;
+      final vert = (fx - 0.5).abs() < 0.055 && h >= 0.32;
+      final dx = fx - 0.5;
+      final dy = fy - 0.5;
+      final distCenter = math.sqrt(dx * dx + dy * dy);
+      final via = distCenter < 0.14 && h > 0.42;
+      final isTrace = diag || horiz || vert || via;
+      final micro = f.noise(u, v, grid * 4, 985);
+      px.height = isTrace ? (via ? 0.86 : 0.72) : (0.28 + 0.08 * micro);
+      px.albedo = isTrace
+          ? trace.scaled(via ? 1.15 : 0.95)
+          : board.scaled(0.82 + 0.24 * micro);
+      px.roughness = isTrace ? 0.22 : 0.62;
+      px.metallic = isTrace ? 0.86 : 0.18;
+      px.ao = isTrace ? 1.0 : 0.74;
+    });
+  }
+
   static double _smoothstep(double a, double b, double x) {
     final t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     return t * t * (3 - 2 * t);
@@ -1103,6 +1260,46 @@ class _Field {
       c *= 2;
     }
     return sum / total;
+  }
+
+  /// Periodic 2D Voronoi cellular noise returning distance to nearest feature
+  /// point ([f1]), crisp border distance ([edge] = f2 - f1), and deterministic
+  /// per-cell hash ([cellId] in `[0, 1)`).
+  ({double f1, double edge, double cellId}) voronoi(
+    double u,
+    double v,
+    int cells,
+    int salt,
+  ) {
+    final x = u * cells;
+    final y = v * cells;
+    final ix = x.floor();
+    final iy = y.floor();
+    int wrap(int a) => ((a % cells) + cells) % cells;
+    var d1 = 1e9;
+    var d2 = 1e9;
+    var bestId = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
+        final cx = ix + dx;
+        final cy = iy + dy;
+        final wx = wrap(cx);
+        final wy = wrap(cy);
+        final px = cx + 0.12 + 0.76 * hash(wx, wy, salt);
+        final py = cy + 0.12 + 0.76 * hash(wx, wy, salt + 17);
+        final ox = x - px;
+        final oy = y - py;
+        final d = math.sqrt(ox * ox + oy * oy);
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+          bestId = hash(wx, wy, salt + 53);
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+    }
+    return (f1: d1, edge: (d2 - d1).clamp(0.0, 1.0), cellId: bestId);
   }
 
   static int _byte(double v) => (v.clamp(0.0, 1.0) * 255).round();
