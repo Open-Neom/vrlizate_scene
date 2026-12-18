@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 
 import 'quality_preset.dart';
 
@@ -89,18 +90,18 @@ abstract final class VrDevicePerformanceCatalog {
 /// A scene consumes this as an initial seed, not a command to reset its current
 /// adaptive quality on rebuild. It does not configure display refresh, change
 /// the quality monitor's target, persist preferences, or switch rendering modes.
-class VrDevicePerformanceScope extends InheritedWidget {
+class VrDevicePerformanceScope extends StatelessWidget {
   const VrDevicePerformanceScope({
     super.key,
     required this.profile,
-    required super.child,
+    required this.child,
   });
 
   final VrDevicePerformanceProfile? profile;
+  final Widget child;
 
-  static VrDevicePerformanceProfile? maybeOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<VrDevicePerformanceScope>()
-      ?.profile;
+  static VrDevicePerformanceProfile? maybeOf(BuildContext context) =>
+      VrScopedProvider.maybeOf<VrDevicePerformanceScope>(context)?.profile;
 
   /// Resolves the initial quality without overwriting any established preset.
   /// Call only when the consumer has no current adaptive quality of its own.
@@ -116,8 +117,12 @@ class VrDevicePerformanceScope extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(VrDevicePerformanceScope oldWidget) =>
-      profile != oldWidget.profile;
+  Widget build(BuildContext context) =>
+      VrScopedProvider<VrDevicePerformanceScope>(
+        value: this,
+        equals: (a, b) => a.profile == b.profile,
+        child: child,
+      );
 }
 
 /// A display mode reported by Android, never an application FPS measurement.

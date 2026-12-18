@@ -12,7 +12,8 @@ import 'vr_hand_camera_projection.dart';
 import 'vr_lens_warp_post_process.dart';
 import 'vr_viewer_profile.dart';
 import 'vr_spatial_tracking.dart';
-import 'package:vrlizate_commons/vrlizate_commons.dart' show VrSintReactiveMixin;
+import 'package:vrlizate_commons/vrlizate_commons.dart'
+    show VrScopedProvider, VrSintReactiveMixin;
 
 enum VrHandLaserStatus {
   noHand,
@@ -310,19 +311,23 @@ class VrHandLaserController extends ChangeNotifier with VrSintReactiveMixin {
   }
 }
 
-class VrHandLaserScope extends InheritedWidget {
+class VrHandLaserScope extends StatelessWidget {
   const VrHandLaserScope({
     super.key,
     required this.controller,
-    required super.child,
+    required this.child,
   });
   final VrHandLaserController controller;
-  static VrHandLaserController? maybeOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<VrHandLaserScope>()
-      ?.controller;
+  final Widget child;
+  static VrHandLaserController? maybeOf(BuildContext context) =>
+      VrScopedProvider.maybeOf<VrHandLaserController>(context);
+
   @override
-  bool updateShouldNotify(VrHandLaserScope oldWidget) =>
-      controller != oldWidget.controller;
+  Widget build(BuildContext context) =>
+      VrScopedProvider<VrHandLaserController>(
+        value: controller,
+        child: child,
+      );
 }
 
 /// Independent of the heavier hands, body and air-paint HUD. Scene-rate

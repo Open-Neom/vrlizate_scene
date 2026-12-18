@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 
 import 'stereo_head_rig.dart';
 
@@ -332,21 +333,26 @@ class VrViewerProfile {
 
 /// Host-owned shared calibration. The application persists [onChanged]; this
 /// renderer package has no storage dependency or device-name heuristics.
-class VrViewerProfileScope extends InheritedWidget {
+class VrViewerProfileScope extends StatelessWidget {
   const VrViewerProfileScope({
     super.key,
     required this.profile,
     required this.onChanged,
-    required super.child,
+    required this.child,
   });
 
   final VrViewerProfile profile;
   final ValueChanged<VrViewerProfile> onChanged;
+  final Widget child;
 
   static VrViewerProfileScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<VrViewerProfileScope>();
+      VrScopedProvider.maybeOf<VrViewerProfileScope>(context);
 
   @override
-  bool updateShouldNotify(VrViewerProfileScope oldWidget) =>
-      profile != oldWidget.profile || onChanged != oldWidget.onChanged;
+  Widget build(BuildContext context) =>
+      VrScopedProvider<VrViewerProfileScope>(
+        value: this,
+        equals: (a, b) => a.profile == b.profile && a.onChanged == b.onChanged,
+        child: child,
+      );
 }

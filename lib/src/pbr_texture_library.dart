@@ -852,23 +852,29 @@ _CoupledPhotoKtx2CookResult _cookCoupledPhotoSetKtx2Isolate(
     metallic: 1.0,
   );
   // Build coupled linear-light sRGB albedo, unit-renormalized normal, and
-  // cumulative multi-level Toksvig ORM mip chains in one pass.
-  final albedoChain = VrToksvigFilter.downsampleColorMipChain(
-    input.colorRgba,
-    input.colorW,
-    input.colorH,
-    maxBaseDimension: input.maxColorDim,
-  );
-  final dummyAlbedo = Uint8List(4)..fillRange(0, 4, 255);
+  // cumulative multi-level Toksvig ORM mip chains. When color and normal share
+  // dimensions we avoid a duplicate pass; otherwise albedo downsamples at its
+  // own resolution while normal/ORM run without a dummy albedo buffer.
+  final sameColorAndNormalDims =
+      input.colorW == input.normW && input.colorH == input.normH;
   final coupled = VrToksvigFilter.generateCoupledPbrMipChain(
-    albedoRgba: dummyAlbedo,
+    albedoRgba: sameColorAndNormalDims ? input.colorRgba : null,
     normalRgba: input.normRgba,
     ormRgba: baseOrm,
     width: input.normW,
     height: input.normH,
+    maxColorDimension: input.maxColorDim,
     maxNormalDimension: input.maxNormalDim,
     maxOrmDimension: input.maxOrmDim,
   );
+  final albedoChain = sameColorAndNormalDims
+      ? coupled.albedo
+      : VrToksvigFilter.downsampleColorMipChain(
+          input.colorRgba,
+          input.colorW,
+          input.colorH,
+          maxBaseDimension: input.maxColorDim,
+        );
   return _CoupledPhotoKtx2CookResult(
     colorKtx2: VrKtx2Codec.encodeMipChainToKtx2(
       albedoChain,

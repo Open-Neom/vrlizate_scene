@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 
 import 'stereo_head_rig.dart' show vrHandheldConsoleMode;
 import 'vr_graphics_comfort_settings.dart';
@@ -41,9 +42,7 @@ class VrStereoSafeViewportFrame extends StatelessWidget {
   /// Returns `true` when an ancestor [VrStereoSafeViewportFrame] has already
   /// applied the stereo optical margin in this subtree.
   static bool isAlreadyApplied(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_VrStereoSafeViewportApplied>() !=
-      null;
+      VrScopedProvider.read<_VrStereoSafeViewportMarker>(context) != null;
 
   @override
   Widget build(BuildContext context) {
@@ -92,12 +91,18 @@ class VrStereoSafeViewportFrame extends StatelessWidget {
           final maxW = constraints.maxWidth;
           final maxH = constraints.maxHeight;
           if (!maxW.isFinite || !maxH.isFinite || maxW <= 0 || maxH <= 0) {
-            return _VrStereoSafeViewportApplied(child: child);
+            return VrScopedProvider<_VrStereoSafeViewportMarker>(
+              value: const _VrStereoSafeViewportMarker(),
+              child: child,
+            );
           }
           final padH = (maxW * preset.horizontalFraction).roundToDouble();
           final padV = (maxH * preset.verticalFraction).roundToDouble();
           final mq = MediaQuery.maybeOf(context);
-          Widget inner = _VrStereoSafeViewportApplied(child: child);
+          Widget inner = VrScopedProvider<_VrStereoSafeViewportMarker>(
+            value: const _VrStereoSafeViewportMarker(),
+            child: child,
+          );
           if (mq != null) {
             // Subtract the pure-black optical border from outer notch/system
             // insets so nested SafeAreas never stack redundant padding on top
@@ -131,10 +136,6 @@ class VrStereoSafeViewportFrame extends StatelessWidget {
   }
 }
 
-class _VrStereoSafeViewportApplied extends InheritedWidget {
-  const _VrStereoSafeViewportApplied({required super.child});
-
-  @override
-  bool updateShouldNotify(covariant _VrStereoSafeViewportApplied oldWidget) =>
-      false;
+class _VrStereoSafeViewportMarker {
+  const _VrStereoSafeViewportMarker();
 }

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vector_math/vector_math.dart' as vm;
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 import 'package:vrlizate/vrlizate.dart'
     show
         CameraRig,
@@ -433,11 +434,11 @@ abstract interface class VrSceneHandPoseBridge {
 /// Calibration maps eye-center coordinates into the source camera coordinates.
 /// Zero translation / identity rotation means **uncalibrated**, not a measured
 /// camera-to-eye transform. A physical viewer needs a measured mount profile.
-class VrSpatialTrackingScope extends InheritedWidget {
+class VrSpatialTrackingScope extends StatelessWidget {
   VrSpatialTrackingScope({
     super.key,
     required this.source,
-    required super.child,
+    required this.child,
     this.enabled = true,
     vm.Vector3? cameraToEyeTranslation,
     vm.Quaternion? cameraToEyeRotation,
@@ -450,16 +451,22 @@ class VrSpatialTrackingScope extends InheritedWidget {
   final bool enabled;
   final vm.Vector3 cameraToEyeTranslation;
   final vm.Quaternion cameraToEyeRotation;
+  final Widget child;
 
   static VrSpatialTrackingScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<VrSpatialTrackingScope>();
+      VrScopedProvider.maybeOf<VrSpatialTrackingScope>(context);
 
   @override
-  bool updateShouldNotify(VrSpatialTrackingScope oldWidget) =>
-      source != oldWidget.source ||
-      enabled != oldWidget.enabled ||
-      cameraToEyeTranslation != oldWidget.cameraToEyeTranslation ||
-      cameraToEyeRotation != oldWidget.cameraToEyeRotation;
+  Widget build(BuildContext context) =>
+      VrScopedProvider<VrSpatialTrackingScope>(
+        value: this,
+        equals: (a, b) =>
+            a.source == b.source &&
+            a.enabled == b.enabled &&
+            a.cameraToEyeTranslation == b.cameraToEyeTranslation &&
+            a.cameraToEyeRotation == b.cameraToEyeRotation,
+        child: child,
+      );
 }
 
 /// Bridges measured camera poses and an independently running IMU fallback.

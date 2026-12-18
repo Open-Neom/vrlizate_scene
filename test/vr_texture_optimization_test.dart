@@ -341,5 +341,44 @@ void main() {
         expect(hit!.length, tiny.length);
       },
     );
+
+    test(
+      'generateCoupledPbrMipChain skips albedo cleanly when null or undersized (no RangeError)',
+      () {
+        const dim = 16;
+        final normal = Uint8List(dim * dim * 4);
+        final orm = Uint8List(dim * dim * 4);
+        for (var i = 0; i < dim * dim; i++) {
+          normal[i * 4] = 128;
+          normal[i * 4 + 1] = 128;
+          normal[i * 4 + 2] = 255;
+          normal[i * 4 + 3] = 255;
+          orm[i * 4] = 255;
+          orm[i * 4 + 1] = 128;
+          orm[i * 4 + 2] = 255;
+          orm[i * 4 + 3] = 255;
+        }
+        final coupled = VrToksvigFilter.generateCoupledPbrMipChain(
+          albedoRgba: null,
+          normalRgba: normal,
+          ormRgba: orm,
+          width: dim,
+          height: dim,
+        );
+        expect(coupled.albedo, isEmpty);
+        expect(coupled.normal, isNotEmpty);
+        expect(coupled.orm, isNotEmpty);
+
+        final undersized = VrToksvigFilter.generateCoupledPbrMipChain(
+          albedoRgba: Uint8List(4)..fillRange(0, 4, 255),
+          normalRgba: normal,
+          ormRgba: orm,
+          width: dim,
+          height: dim,
+        );
+        expect(undersized.albedo, isEmpty);
+        expect(undersized.normal.length, coupled.normal.length);
+      },
+    );
   });
 }

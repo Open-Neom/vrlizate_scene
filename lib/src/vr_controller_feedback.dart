@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 
 /// Read-only telemetry for the controller shown inside an eye view.
 ///
@@ -102,19 +103,24 @@ class VrControllerFeedbackState {
 
 /// Supplies telemetry to every nested StereoSceneView without rebuilding the
 /// app or rasterizing text for each input packet. The caller owns [state].
-class VrControllerFeedbackScope extends InheritedWidget {
+class VrControllerFeedbackScope extends StatelessWidget {
   const VrControllerFeedbackScope({
     super.key,
     required this.state,
-    required super.child,
+    required this.child,
   });
 
   final ValueListenable<VrControllerFeedbackState> state;
+  final Widget child;
 
   static VrControllerFeedbackScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<VrControllerFeedbackScope>();
+      VrScopedProvider.maybeOf<VrControllerFeedbackScope>(context);
 
   @override
-  bool updateShouldNotify(VrControllerFeedbackScope oldWidget) =>
-      !identical(state, oldWidget.state);
+  Widget build(BuildContext context) =>
+      VrScopedProvider<VrControllerFeedbackScope>(
+        value: this,
+        equals: (a, b) => identical(a.state, b.state),
+        child: child,
+      );
 }

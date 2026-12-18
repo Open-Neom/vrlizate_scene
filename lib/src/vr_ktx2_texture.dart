@@ -257,7 +257,7 @@ abstract final class VrToksvigFilter {
   ///   [maxNormalDimension], [maxOrmDimension]) so lower VR tiers or 50% ORM
   ///   budgets slice pre-filtered mips that retain full high-res normal variance.
   static VrCoupledPbrMipChains generateCoupledPbrMipChain({
-    required Uint8List albedoRgba,
+    Uint8List? albedoRgba,
     required Uint8List normalRgba,
     required Uint8List ormRgba,
     required int width,
@@ -267,12 +267,16 @@ abstract final class VrToksvigFilter {
     int? maxNormalDimension,
     int? maxOrmDimension,
   }) {
-    final albedoChain = downsampleColorMipChain(
-      albedoRgba,
-      width,
-      height,
-      maxBaseDimension: maxColorDimension,
-    );
+    final expectedBytes = width * height * 4;
+    final albedoChain =
+        (albedoRgba != null && albedoRgba.length >= expectedBytes)
+        ? downsampleColorMipChain(
+            albedoRgba,
+            width,
+            height,
+            maxBaseDimension: maxColorDimension,
+          )
+        : const <VrRawMipLevel>[];
 
     final totalLevels = engineMipLevelCount(width, height);
     final normalLevels = <VrRawMipLevel>[

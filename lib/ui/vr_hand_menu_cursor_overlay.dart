@@ -2,7 +2,8 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../src/vr_hand_laser.dart';
-import 'package:vrlizate_commons/vrlizate_commons.dart' show VrSintReactiveMixin;
+import 'package:vrlizate_commons/vrlizate_commons.dart'
+    show VrScopedProvider, VrSintReactiveMixin;
 
 typedef _Cursor = ({Offset? first, Offset? second, bool down});
 
@@ -108,22 +109,12 @@ class VrHandMenuCursorOverlay extends StatefulWidget {
   final Route<dynamic>? sourceRoute;
 
   /// Attach to each rendered copy of a stereo menu's panel surface.
-  static Key? eyeKey(BuildContext context, int eye) => context
-      .dependOnInheritedWidgetOfExactType<_MenuCursorScope>()
-      ?.cursors
-      ._panelKeys[eye];
+  static Key? eyeKey(BuildContext context, int eye) =>
+      VrScopedProvider.maybeOf<VrHandMenuCursors>(context)?._panelKeys[eye];
 
   @override
   State<VrHandMenuCursorOverlay> createState() =>
       _VrHandMenuCursorOverlayState();
-}
-
-class _MenuCursorScope extends InheritedWidget {
-  const _MenuCursorScope({required this.cursors, required super.child});
-  final VrHandMenuCursors cursors;
-  @override
-  bool updateShouldNotify(_MenuCursorScope oldWidget) =>
-      cursors != oldWidget.cursors;
 }
 
 class _VrHandMenuCursorOverlayState extends State<VrHandMenuCursorOverlay> {
@@ -160,7 +151,7 @@ class _VrHandMenuCursorOverlayState extends State<VrHandMenuCursorOverlay> {
     key: const ValueKey('vrl_hand_menu_cursor_overlay'),
     fit: StackFit.expand,
     children: [
-      _MenuCursorScope(cursors: cursors, child: widget.child),
+      VrScopedProvider<VrHandMenuCursors>(value: cursors, child: widget.child),
       IgnorePointer(
         child: RepaintBoundary(
           key: const ValueKey('vrl_hand_menu_cursor_canvas'),

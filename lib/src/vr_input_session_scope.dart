@@ -1,29 +1,32 @@
 import 'package:flutter/widgets.dart';
 import 'package:sint/sint.dart';
 import 'package:vrlizate/vrlizate.dart' show VrInputArbiter;
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 
-/// Supplies a shared [VrInputArbiter] session to nested VR scenes and widgets.
+/// Supplies a shared [VrInputArbiter] session to nested VR scenes and widgets
+/// via SINT's [VrScopedProvider].
 ///
 /// When present, [StereoSceneView] attaches its instant trigger/select activations
 /// and respects gaze suppression from this arbiter. Demos can also query it to
 /// subscribe to physical buttons (A, B, Trigger) and navigation events (Stick/D-pad).
-class VrInputSessionScope extends InheritedWidget {
+class VrInputSessionScope extends StatelessWidget {
   const VrInputSessionScope({
     super.key,
     required this.arbiter,
-    required super.child,
+    required this.child,
   });
 
   final VrInputArbiter arbiter;
+  final Widget child;
 
   static VrInputSessionScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<VrInputSessionScope>();
+      VrScopedProvider.maybeOf<VrInputSessionScope>(context);
 
   /// Resolves from an ancestor [VrInputSessionScope] or SINT DI
   /// (`VrSceneSintScope` / `Sint.find<VrInputArbiter>()`).
   static VrInputArbiter? arbiterOf(BuildContext context) {
-    final inherited = maybeOf(context)?.arbiter;
-    if (inherited != null) return inherited;
+    final scoped = maybeOf(context)?.arbiter;
+    if (scoped != null) return scoped;
     try {
       return SintScope.find<VrInputArbiter>(context);
     } catch (_) {
@@ -32,6 +35,9 @@ class VrInputSessionScope extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(VrInputSessionScope oldWidget) =>
-      arbiter != oldWidget.arbiter;
+  Widget build(BuildContext context) => VrScopedProvider<VrInputSessionScope>(
+    value: this,
+    equals: (a, b) => a.arbiter == b.arbiter,
+    child: child,
+  );
 }
