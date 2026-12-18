@@ -1,4 +1,7 @@
 import 'package:flutter/widgets.dart';
+import 'package:sint/sint.dart';
+
+import 'vr_scene_sint_scope.dart';
 
 /// Supplies renderer-independent system navigation to nested VR scenes.
 ///
@@ -16,8 +19,23 @@ class VrWorldNavigationScope extends InheritedWidget {
   final VoidCallback onHome;
   final String homeLabel;
 
-  static VrWorldNavigationScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<VrWorldNavigationScope>();
+  /// Resolves from an ancestor [VrWorldNavigationScope], falling back to SINT
+  /// DI ([VrSceneSintScope] / `Sint.find<VrWorldNavigationIntent>()`).
+  static VrWorldNavigationScope? maybeOf(BuildContext context) {
+    final inherited = context
+        .dependOnInheritedWidgetOfExactType<VrWorldNavigationScope>();
+    if (inherited != null) return inherited;
+    try {
+      final intent = SintScope.find<VrWorldNavigationIntent>(context);
+      return VrWorldNavigationScope(
+        onHome: intent.onHome,
+        homeLabel: intent.homeLabel,
+        child: const SizedBox.shrink(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   bool updateShouldNotify(VrWorldNavigationScope oldWidget) =>

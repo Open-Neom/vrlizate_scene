@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:sint/sint.dart';
 import 'package:vrlizate/vrlizate.dart' show VrInputArbiter;
 
 /// Supplies a shared [VrInputArbiter] session to nested VR scenes and widgets.
@@ -18,8 +19,17 @@ class VrInputSessionScope extends InheritedWidget {
   static VrInputSessionScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<VrInputSessionScope>();
 
-  static VrInputArbiter? arbiterOf(BuildContext context) =>
-      maybeOf(context)?.arbiter;
+  /// Resolves from an ancestor [VrInputSessionScope] or SINT DI
+  /// (`VrSceneSintScope` / `Sint.find<VrInputArbiter>()`).
+  static VrInputArbiter? arbiterOf(BuildContext context) {
+    final inherited = maybeOf(context)?.arbiter;
+    if (inherited != null) return inherited;
+    try {
+      return SintScope.find<VrInputArbiter>(context);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   bool updateShouldNotify(VrInputSessionScope oldWidget) =>

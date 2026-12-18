@@ -12,6 +12,7 @@ import 'vr_hand_camera_projection.dart';
 import 'vr_lens_warp_post_process.dart';
 import 'vr_viewer_profile.dart';
 import 'vr_spatial_tracking.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrSintReactiveMixin;
 
 enum VrHandLaserStatus {
   noHand,
@@ -181,7 +182,7 @@ class VrHandLaserTracker {
 
 /// Connects the active scene's raycast to the camera layer above it. Only
 /// this host's current scene can clear its impact when a route is removed.
-class VrHandLaserController extends ChangeNotifier {
+class VrHandLaserController extends ChangeNotifier with VrSintReactiveMixin {
   final _status = ValueNotifier(VrHandLaserStatus.noHand);
   ValueListenable<VrHandLaserStatus> get status => _status;
 

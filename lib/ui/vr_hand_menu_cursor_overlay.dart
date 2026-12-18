@@ -2,12 +2,13 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../src/vr_hand_laser.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrSintReactiveMixin;
 
 typedef _Cursor = ({Offset? first, Offset? second, bool down});
 
 /// A dialog can be a sibling of the scene's navigator route. Associate its
 /// display-only cursor with that Flutter view until the dialog is removed.
-class VrHandMenuCursors extends ChangeNotifier {
+class VrHandMenuCursors extends ChangeNotifier with VrSintReactiveMixin {
   Route<dynamic>? sourceRoute;
   bool accepts(Route<dynamic>? route) =>
       sourceRoute == null || identical(sourceRoute, route);

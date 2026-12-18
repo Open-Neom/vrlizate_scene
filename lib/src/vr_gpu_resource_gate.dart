@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_scene/scene.dart' show Scene;
+import 'package:sint/sint.dart';
 
 import 'vr_world_navigation_scope.dart';
 
@@ -91,13 +92,12 @@ class _VrGpuResourceGateState extends State<VrGpuResourceGate> {
   Widget build(BuildContext context) {
     if (_ready) return widget.builder(context);
     final navigation = VrWorldNavigationScope.maybeOf(context);
-    final navigator = Navigator.maybeOf(context);
     final back =
         widget.onBack ??
         navigation?.onHome ??
-        (navigator?.canPop() == true
+        (Sint.canPop
             ? () {
-                navigator!.maybePop();
+                Sint.maybePop();
               }
             : null);
 

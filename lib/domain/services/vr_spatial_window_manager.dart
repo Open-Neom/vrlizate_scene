@@ -5,6 +5,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import 'vr_room_boundary_guardian.dart';
 import 'vr_spatial_surface_snap.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrSintReactiveMixin;
 
 /// Semantic category for floating 3D spatial windows managed in a VisionOS /
 /// Galaxy XR style multi-window workspace.
@@ -128,7 +129,7 @@ final class VrSpatialWindow {
 /// Manages simultaneous VisionOS / Android XR floating 3D windows in an
 /// ergonomic non-overlapping spatial arc around the user, with Pinch-Grab
 /// repositioning and magnetic ARCore wall-snapping.
-class VrSpatialWindowManager extends ChangeNotifier {
+class VrSpatialWindowManager extends ChangeNotifier with VrSintReactiveMixin {
   VrSpatialWindowManager({this.maxConcurrentWindows = 4});
 
   final int maxConcurrentWindows;

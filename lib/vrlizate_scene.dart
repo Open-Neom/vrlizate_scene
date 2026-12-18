@@ -98,6 +98,7 @@ export 'src/pbr_texture_library.dart';
 export 'src/vr_look.dart';
 export 'src/vr_spatial_audio.dart';
 export 'src/vr_thermal_governor.dart';
+export 'src/vr_scene_sint_scope.dart';
 export 'src/vr_world_navigation_scope.dart';
 export 'src/vr_world_panel_host.dart';
 export 'src/vr_input_session_scope.dart';

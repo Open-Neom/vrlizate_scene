@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'quality_preset.dart';
 import 'vr_sgsr_upscale_post_process.dart';
+import 'package:vrlizate_commons/vrlizate_commons.dart' show VrSintReactiveMixin;
 
 /// Spatial upscaling mode backed by Qualcomm Snapdragon Game Super Resolution 1
 /// (`SGSR 1`, `BSD-3-Clause`).
@@ -138,7 +139,7 @@ class VrLiveFrameMetrics {
 /// Shared, zero-dependency graphics resolution, FPS upscaling, and locomotion
 /// comfort settings synchronized across `StereoSceneView`, `VirtualHomeScene`,
 /// Famous Malls, Open Source Arcade, and Settings UI (`1D`, `2D`, `3D`).
-class VrGraphicsComfortSettings extends ChangeNotifier {
+class VrGraphicsComfortSettings extends ChangeNotifier with VrSintReactiveMixin {
   VrGraphicsComfortSettings({
     VrQualityTier? qualityOverride,
     VrSgsrMode sgsrMode = VrSgsrMode.auto,

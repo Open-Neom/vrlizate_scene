@@ -21,13 +21,16 @@ platforms:
   linux:
 
 environment:
-  sdk: ^3.10.0
+  sdk: ^3.14.0
   # Rendering also requires a Flutter GPU / flutter_scene compatible backend.
-  flutter: ">=3.47.0"
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  sint: ^2.4.0
+  vrlizate_commons: ^1.0.0
+  vrlizate_core: ^1.0.0
   flutter_scene: ^0.24.3
   vector_math: ^2.1.4
   vrlizate: ^1.13.0
