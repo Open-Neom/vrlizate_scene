@@ -792,7 +792,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         event.type == VrInputType.select &&
         (event.source == VrInputSource.gamepad ||
             event.source == VrInputSource.remotePhone) &&
-        !_worldPanel.isOpen &&
+        !_worldPanel.isModal &&
         !_input.pointerActive) {
       event.consume();
       fallback();
@@ -806,10 +806,38 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
 
   void _onSystemInputEvent(VrInputEvent event) {
     if (!mounted || !_sceneActive) return;
-    final panelTakesInput = _worldPanel.isModal || _worldPanel.isGrabbed ||
-        (_worldPanel.isOpen &&
-            (event.type == VrInputType.select || event.type == VrInputType.trigger ||
-                event.type == VrInputType.grip) && _worldPanel.hitTest(_input.ray) != null);
+    final panelTakesInput =
+        _worldPanel.isModal ||
+        _worldPanel.isGrabbed ||
+        (_worldPanel.isInteractiveOpen &&
+            (event.type == VrInputType.select ||
+                event.type == VrInputType.trigger ||
+                event.type == VrInputType.grip) &&
+            _worldPanel.hitTest(_input.ray) != null);
+    if (!panelTakesInput &&
+        _worldPanel.isInteractiveOpen &&
+        !event.handled) {
+      if (event.type == VrInputType.pointerMove) {
+        _input.handleSystemEvent(event);
+        if (_controllerPointing) {
+          _worldPanel.pointerHover(_input.ray);
+        } else if (event.source != VrInputSource.cameraHand) {
+          _worldPanel.controllerPointerLost();
+        }
+        view.onInteractionRay?.call(_input.ray);
+        return;
+      }
+      if (event.type == VrInputType.trigger && !event.active) {
+        final button = event.data?['button'];
+        if (button == null || button == VrGamepadButton.r2 || button == 'r2') {
+          _worldPanel.remoteTrigger(
+            _input.ray,
+            false,
+            pointing: _controllerPointing,
+          );
+        }
+      }
+    }
     if (panelTakesInput && !event.handled) {
       event.consume();
       switch (event.type) {
@@ -2686,37 +2714,69 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       child: VrStereoSceneLayers(
         // Keep this wrapper even when both gestures are disabled. The viewport
         // and its captured native children must survive presentation changes.
-        scene: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          // A user holding the phone can still reach spatial settings when
-          // neither optical input nor a second controller is available.
-          onLongPress: isHandheldMono || vrOnHandIndexHoldCommit == null
-              ? null
-              : () {
-                  if (!_worldPanel.isModal) {
-                    vrOnHandIndexHoldCommit?.call(ControllerHand.left, context);
+        scene: LayoutBuilder(
+          builder: (sceneCtx, sceneConstraints) => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            // Direct tap on any 3D world-anchored panel (works in both 1D mono
+            // and 2D/3D stereo without gluing 2D buttons to the phone glass).
+            onTapUp: (details) {
+              if (_worldPanel.isInteractiveOpen) {
+                _worldPanel.tapViewport(
+                  details.localPosition,
+                  sceneConstraints.biggest,
+                  mono: isHandheldMono,
+                );
+              }
+            },
+            // A user holding the phone can still reach spatial settings when
+            // neither optical input nor a second controller is available.
+            onLongPress: isHandheldMono || vrOnHandIndexHoldCommit == null
+                ? null
+                : () {
+                    if (!_worldPanel.isModal) {
+                      vrOnHandIndexHoldCommit?.call(ControllerHand.left, context);
+                    }
+                  },
+            onPanStart: (d) {
+              if (_worldPanel.isInteractiveOpen) {
+                _worldPanel.startViewportHandleDrag(
+                  d.localPosition,
+                  sceneConstraints.biggest,
+                  mono: isHandheldMono,
+                );
+              }
+            },
+            onPanUpdate: (d) {
+              if (_worldPanel.isGrabbed) {
+                _worldPanel.updateViewportHandleDrag(
+                  d.localPosition,
+                  sceneConstraints.biggest,
+                  mono: isHandheldMono,
+                );
+              } else if (view.touchFallback) {
+                _headTracker.applyTouchDelta(d.delta.dx, d.delta.dy);
+              }
+            },
+            onPanEnd: (_) => _worldPanel.endViewportHandleDrag(),
+            onPanCancel: () => _worldPanel.endViewportHandleDrag(),
+            onDoubleTap: view.doubleTapToRecenter
+                ? () {
+                    _recenter();
+                    if (view.enableHaptics) {
+                      HapticFeedback.mediumImpact();
+                    }
                   }
-                },
-          onPanUpdate: view.touchFallback
-              ? (d) => _headTracker.applyTouchDelta(d.delta.dx, d.delta.dy)
-              : null,
-          onDoubleTap: view.doubleTapToRecenter
-              ? () {
-                  _recenter();
-                  if (view.enableHaptics) {
-                    HapticFeedback.mediumImpact();
-                  }
-                }
-              : null,
-          child: MetaData(
-            metaData: vrSceneBackgroundSurfaceMarker,
-            behavior: HitTestBehavior.translucent,
-            child: VrSgsrUpscalePostProcess(
-              config: sgsrConfig,
-              effectiveRenderScale: preset.pixelRatioScale * activeSgsrScale,
-              stereoSplit: !isHandheldMono,
-              onShaderReadyChanged: _onSgsrShaderReadyChanged,
-              child: scene,
+                : null,
+            child: MetaData(
+              metaData: vrSceneBackgroundSurfaceMarker,
+              behavior: HitTestBehavior.translucent,
+              child: VrSgsrUpscalePostProcess(
+                config: sgsrConfig,
+                effectiveRenderScale: preset.pixelRatioScale * activeSgsrScale,
+                stereoSplit: !isHandheldMono,
+                onShaderReadyChanged: _onSgsrShaderReadyChanged,
+                child: scene,
+              ),
             ),
           ),
         ),

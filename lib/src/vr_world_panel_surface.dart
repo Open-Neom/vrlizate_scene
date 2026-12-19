@@ -24,10 +24,14 @@ class VrWorldPanelSurface {
         heightMeters <= 0) {
       throw ArgumentError('The panel dimensions must be finite and positive.');
     }
-    const logicalHeight = 460.0;
+    const defaultHeightMeters = 0.70 / 1.6;
+    final rawLogicalHeight = (heightMeters / defaultHeightMeters * 460.0)
+        .clamp(150.0, 560.0);
+    final rawLogicalWidth = rawLogicalHeight * widthMeters / heightMeters;
+    final scaleCap = rawLogicalWidth > 840.0 ? 840.0 / rawLogicalWidth : 1.0;
     final size = Size(
-      logicalHeight * widthMeters / heightMeters,
-      logicalHeight,
+      rawLogicalWidth * scaleCap,
+      rawLogicalHeight * scaleCap,
     );
     final ratio = math.min(
       initialRatio ?? VrWidgetConstants.surfaceMaxPixelRatio,

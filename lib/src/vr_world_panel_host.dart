@@ -48,7 +48,9 @@ class VrWorldPanelHost {
   bool _nearHand = false;
   double _qualityAge = 0, _pendingDensity = 0, _sampleElapsed = 0;
   bool _supersample = false;
-  double get physicalWidth => width * _scale;
+  double get physicalWidth => _activeWidth * _scale;
+  double get panelWidth => _activeWidth;
+  double get panelHeight => _activeHeight;
   double get texturePixelRatio => _surface?.component.pixelRatio ?? 0;
 
   /// Updated by the renderer with actual normalized render targets. A
@@ -80,7 +82,7 @@ class VrWorldPanelHost {
     if (_sampleElapsed < .0625) return false;
     final elapsed = _sampleElapsed;
     _sampleElapsed = 0;
-    final pixels = _optics.widestEyePixels(rig, _local, width);
+    final pixels = _optics.widestEyePixels(rig, _local, _activeWidth);
     final next = panelDensity(
       pixels,
       texturePixelRatio,
@@ -127,6 +129,16 @@ class VrWorldPanelHost {
 
   static VrWorldPanelHost? forView(int viewId) => _hosts[viewId]?.lastOrNull;
 
+  /// Topmost currently active [VrWorldPanelHost] across all mounted 3D scenes,
+  /// enabling global spatial launchers (e.g., Gigmeout / EMXI 3D world panels)
+  /// to anchor widgets directly inside the live 3D virtual world.
+  static VrWorldPanelHost? get activeHost {
+    for (final list in _hosts.values.toList().reversed) {
+      if (list.isNotEmpty) return list.last;
+    }
+    return null;
+  }
+
   static const width = .70;
   static const height = width / 1.6;
   static const handleHeight = VrWorldPanelSurface.gripHeight;
@@ -170,11 +182,16 @@ class VrWorldPanelHost {
   bool _remoteBack = false;
   bool _remoteHoverThisFrame = false;
 
+  double _activeWidth = width;
+  double _activeHeight = height;
+  bool _modal = true;
   bool get isOpen => _surface != null;
   bool _notice = false;
   bool belongsTo(Route<dynamic>? route) =>
       _viewId != null && identical(_route, route);
-  bool get isModal => isOpen && !_notice;
+  bool get isModal => isOpen && _modal && !_notice;
+  bool get isInteractiveOpen => isOpen && !_notice;
+  String? get activePanelId => _id;
   bool get ownsInteraction => _owner != null;
   bool get isGrabbed => _grabbing;
   Node? get node => _surface?.node;
@@ -205,12 +222,24 @@ class VrWorldPanelHost {
     required Widget child,
     VoidCallback? onClosed,
     bool? withinReach,
+    bool modal = true,
+    double? widthMeters,
+    double? heightMeters,
+    double rightOffsetMeters = 0.0,
+    double? verticalOffsetMeters,
+    vm.Vector3? preservePosition,
   }) => _openSurface(
     id,
     child,
     onClosed,
     notice: false,
+    modal: modal,
     withinReach: withinReach ?? _nearHand,
+    widthMeters: widthMeters,
+    heightMeters: heightMeters,
+    rightOffsetMeters: rightOffsetMeters,
+    verticalOffsetMeters: verticalOffsetMeters,
+    preservePosition: preservePosition,
   );
 
   /// Informational surfaces leave world navigation and system shortcuts live.
@@ -221,7 +250,7 @@ class VrWorldPanelHost {
     VoidCallback? onClosed,
   }) {
     if (_viewId == null || isOpen) return false;
-    _openSurface(id, child, onClosed, notice: true);
+    _openSurface(id, child, onClosed, notice: true, modal: false);
     return true;
   }
 
@@ -230,19 +259,32 @@ class VrWorldPanelHost {
     Widget child,
     VoidCallback? onClosed, {
     required bool notice,
+    bool modal = true,
     bool withinReach = false,
+    double? widthMeters,
+    double? heightMeters,
+    double rightOffsetMeters = 0.0,
+    double? verticalOffsetMeters,
+    vm.Vector3? preservePosition,
   }) {
     if (_viewId == null) return;
     if (isOpen) close();
     _notice = notice;
+    _modal = modal;
     _id = id;
     _closed = onClosed;
+    _activeWidth = (widthMeters != null && widthMeters.isFinite && widthMeters > .12)
+        ? widthMeters.clamp(.18, 1.40)
+        : width;
+    _activeHeight = (heightMeters != null && heightMeters.isFinite && heightMeters > .08)
+        ? heightMeters.clamp(.10, 1.00)
+        : height;
     final placement = notice
         ? (distance: .82, scale: 1.0)
         : _optics.placement(
             rig,
-            width: width,
-            height: height,
+            width: _activeWidth,
+            height: _activeHeight,
             grip: handleHeight,
             withinReach: withinReach,
             profile: viewerProfile?.call(),
@@ -262,8 +304,8 @@ class VrWorldPanelHost {
       initialRatio: _pendingDensity,
       id: id,
       child: child,
-      widthMeters: width,
-      heightMeters: height,
+      widthMeters: _activeWidth,
+      heightMeters: _activeHeight,
     );
     final window = _windows.openWindow(
       id: id,
@@ -273,11 +315,22 @@ class VrWorldPanelHost {
       viewerForward: rig.forward,
       distanceMeters: placement.distance,
       widthMeters: physicalWidth,
-      heightMeters: height * _scale,
+      heightMeters: _activeHeight * _scale,
     );
-    final position = window.position..y = rig.eyeCenter.y - .12 * _scale;
+    final vm.Vector3 position;
+    if (preservePosition != null) {
+      position = preservePosition.clone();
+    } else {
+      position = window.position
+        ..y = rig.eyeCenter.y + (verticalOffsetMeters ?? -.12 * _scale);
+      if (rightOffsetMeters != 0) {
+        position.addScaled(rig.screenRight, rightOffsetMeters);
+      }
+      if (notice) {
+        position.addScaled(rig.screenRight, -.57);
+      }
+    }
     if (notice) {
-      position.addScaled(rig.screenRight, -.57);
       _surface!.node.raycastable =
           false; // Analytic hit-test reserves the front only.
     }
@@ -285,7 +338,7 @@ class VrWorldPanelHost {
     scene.root.add(_surface!.node);
     for (final hand in _hands) hand.reset();
     _notifyVisibility();
-    if (!notice) onVisibility?.call(true);
+    if (modal && !notice) onVisibility?.call(true);
   }
 
   void close() {
@@ -310,9 +363,12 @@ class VrWorldPanelHost {
     _windows.closeWindow(_id!);
     _id = null;
     _notifyVisibility();
-    final wasNotice = _notice;
+    final wasModal = _modal && !_notice;
     _notice = false;
-    if (!wasNotice) onVisibility?.call(false);
+    _modal = true;
+    _activeWidth = width;
+    _activeHeight = height;
+    if (wasModal) onVisibility?.call(false);
     closed?.call();
   }
 
@@ -339,13 +395,13 @@ class VrWorldPanelHost {
   }
 
   VrWorldPanelHit? _at(vm.Vector3 local, vm.Vector3 world, double distance) {
-    if (local.x.abs() > width / 2 ||
-        local.y < -height / 2 ||
-        local.y > height / 2 + handleHeight)
+    if (local.x.abs() > _activeWidth / 2 ||
+        local.y < -_activeHeight / 2 ||
+        local.y > _activeHeight / 2 + handleHeight)
       return null;
     return (
-      uv: Offset(.5 - local.x / width, .5 - local.y / height),
-      handle: local.y > height / 2,
+      uv: Offset(.5 - local.x / _activeWidth, .5 - local.y / _activeHeight),
+      handle: local.y > _activeHeight / 2,
       distance: distance,
       world: world,
     );
@@ -602,15 +658,21 @@ class VrWorldPanelHost {
     }
   }
 
-  /// Resolve a physical screen tap against the actual rendered eye, including
-  /// the lens shader's display-to-eye mapping. No scene action is dispatched.
-  void tapViewport(Offset point, Size size) {
-    if (!isModal ||
-        _owner != null ||
-        size.isEmpty ||
+  vm.Ray? _viewportRay(Offset point, Size size, {required bool mono}) {
+    if (size.isEmpty ||
         !size.isFinite ||
-        !(Offset.zero & size).contains(point))
-      return;
+        !(Offset.zero & size).contains(point)) {
+      return null;
+    }
+    if (mono) {
+      final camera = rig.eyeCamera(StereoEye.left);
+      final ray = camera.screenPointToRay(point, size);
+      if (!ray.direction.length2.isFinite || ray.direction.length2 < 1e-12) {
+        return null;
+      }
+      ray.direction.normalize();
+      return ray;
+    }
     final eyeSize = Size(size.width / 2, size.height);
     final left = point.dx < eyeSize.width;
     var eyePoint = Offset(point.dx - (left ? 0 : eyeSize.width), point.dy);
@@ -622,7 +684,7 @@ class VrWorldPanelHost {
         profile: lens,
         stereoImageInsetOverride: rig.stereoImageInset,
       );
-      if (sample.apertureMask <= 0 || sample.greenBorderMask <= 0) return;
+      if (sample.apertureMask <= 0 || sample.greenBorderMask <= 0) return null;
       eyePoint = Offset(
         sample.greenEyeUv.dx * eyeSize.width,
         sample.greenEyeUv.dy * eyeSize.height,
@@ -631,22 +693,60 @@ class VrWorldPanelHost {
     if (!_optics.contains(
       Offset(eyePoint.dx / eyeSize.width, eyePoint.dy / eyeSize.height),
       left: left,
-    ))
-      return;
+    )) {
+      return null;
+    }
     final camera = rig.eyeCamera(left ? StereoEye.left : StereoEye.right);
     final ray = camera.screenPointToRay(eyePoint, eyeSize);
-    if (!ray.direction.length2.isFinite || ray.direction.length2 < 1e-12)
-      return;
+    if (!ray.direction.length2.isFinite || ray.direction.length2 < 1e-12) {
+      return null;
+    }
     ray.direction.normalize();
+    return ray;
+  }
+
+  /// Resolve a physical screen tap against the rendered 3D world panel (both
+  /// 1D mono and 2D/3D stereo viewports). Returns `true` when the panel face
+  /// consumed the tap.
+  bool tapViewport(Offset point, Size size, {bool mono = false}) {
+    if (!isInteractiveOpen || _owner != null) return false;
+    final ray = _viewportRay(point, size, mono: mono);
+    if (ray == null) return false;
     final hit = hitTest(ray);
-    if (hit != null && !hit.handle) _surface!.tap(hit.uv);
+    if (hit == null || hit.handle) return false;
+    _surface!.tap(hit.uv);
+    return true;
+  }
+
+  /// Starts dragging the 3D panel's top grab rail (`world_panel_handle`) via
+  /// direct screen touch so users in 1D/stereo can move the widget to another
+  /// spot in the virtual world.
+  bool startViewportHandleDrag(Offset point, Size size, {bool mono = false}) {
+    if (!isInteractiveOpen || _owner != null) return false;
+    final ray = _viewportRay(point, size, mono: mono);
+    if (ray == null) return false;
+    final hit = hitTest(ray);
+    if (hit == null || !hit.handle) return false;
+    _startGrab(3, hit, direct: false, anchor: hit.world);
+    return true;
+  }
+
+  void updateViewportHandleDrag(Offset point, Size size, {bool mono = false}) {
+    if (!_grabbing || _owner != 3) return;
+    final ray = _viewportRay(point, size, mono: mono);
+    if (ray == null) return;
+    _drag(ray.origin + ray.direction * _grabDistance);
+  }
+
+  void endViewportHandleDrag() {
+    if (_owner == 3) _releaseGrab();
   }
 
   VrWorldPanelHit? _controllerHit(vm.Ray ray) {
     final uv = _stickUv;
     if (uv == null) return _visibleHit(ray);
     final target = _local.transformed3(
-      vm.Vector3((.5 - uv.dx) * width, (.5 - uv.dy) * height, 0),
+      vm.Vector3((.5 - uv.dx) * _activeWidth, (.5 - uv.dy) * _activeHeight, 0),
     );
     final direction = target - rig.eyeCenter;
     if (direction.normalize() < .001) return null;
@@ -718,8 +818,8 @@ class VrWorldPanelHost {
       final uv = _stickUv ?? const Offset(.5, .5);
       _stickUv = Offset(
         (uv.dx + x * step * .8).clamp(.01, .99),
-        (uv.dy - y * step * .8 * width / height).clamp(
-          -handleHeight * .5 / height,
+        (uv.dy - y * step * .8 * _activeWidth / _activeHeight).clamp(
+          -handleHeight * .5 / _activeHeight,
           .99,
         ),
       );

@@ -111,7 +111,14 @@ class _PanelClipper extends CustomClipper<Path> {
     if (_pose != revision || _model != transform) {
       _model.setFrom(transform);
       _pose = revision;
-      _cached = vrWorldCameraMask(size, rig, transform, lens);
+      _cached = vrWorldCameraMask(
+        size,
+        rig,
+        transform,
+        lens,
+        panelWidth: panel.panelWidth,
+        panelHeight: panel.panelHeight,
+      );
     }
     return _cached!;
   }
@@ -128,14 +135,16 @@ Path vrWorldCameraMask(
   Size size,
   StereoHeadRig rig,
   vm.Matrix4 model,
-  VrViewerProfile? lens,
-) {
+  VrViewerProfile? lens, {
+  double panelWidth = VrWorldPanelHost.width,
+  double panelHeight = VrWorldPanelHost.height,
+}) {
   final cameraPixels = Path()..addRect(Offset.zero & size);
   if (size.isEmpty || !size.isFinite) return cameraPixels;
   final eyeSize = Size(size.width * .5, size.height);
   final holes = Path();
-  final halfW = (VrWorldPanelHost.width + .018) * .5;
-  final bottom = -VrWorldPanelHost.height * .5;
+  final halfW = (panelWidth + .018) * .5;
+  final bottom = -panelHeight * .5;
   final top = -bottom + VrWorldPanelHost.handleHeight;
   for (final eye in StereoEye.values) {
     final transform = rig.eyeCamera(eye).getViewTransform(eyeSize) * model;

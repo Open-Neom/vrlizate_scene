@@ -141,6 +141,38 @@ void main() {
     expect(next(double.nan, 1.5), 1.5);
   });
 
+  test('compact 3D floating world dock and top grab rail remain visible in stereo', () {
+    final rig = StereoHeadRig();
+    final profile = VrViewerProfile();
+    profile.applyTo(rig);
+    final optics = VrWorldPanelOptics()..update(viewport, 1);
+    const dockW = 0.50;
+    const dockH = 0.16;
+    const grip = VrWorldPanelHost.handleHeight;
+    final placement = optics.placement(
+      rig,
+      width: dockW,
+      height: dockH,
+      grip: grip,
+      withinReach: false,
+      profile: profile,
+    );
+    final center =
+        rig.eyeCenter +
+        rig.forward * placement.distance +
+        rig.screenRight * 0.15 +
+        rig.up * -0.16;
+    for (final x in [-dockW * .5, 0.0, dockW * .5]) {
+      for (final y in [-dockH * .5, 0.0, dockH * .5 + grip * .5]) {
+        final corner =
+            center +
+            rig.screenRight * (x * placement.scale) +
+            rig.up * (y * placement.scale);
+        expect(optics.visible(corner, rig, null), isTrue);
+      }
+    }
+  });
+
   testWidgets(
     'loss of the fingertip cancels physical contact and requires a fresh approach',
     (tester) async {
