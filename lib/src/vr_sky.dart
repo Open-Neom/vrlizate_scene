@@ -103,15 +103,15 @@ abstract final class VrSky {
     if (!Scene.isReadyToRender) return day(sunDirection: dir);
     return PhysicalSkySource(
       sunDirection: dir,
-      sunAngularRadius: 0.020,
-      rayleighCoefficient: 1.85,
-      rayleighColor: vm.Vector3(0.18, 0.42, 0.82),
-      mieCoefficient: 0.0028,
+      sunAngularRadius: 0.022,
+      rayleighCoefficient: 2.55,
+      rayleighColor: vm.Vector3(0.11, 0.44, 0.96),
+      mieCoefficient: 0.0014,
       mieEccentricity: 0.78,
-      mieColor: vm.Vector3(0.86, 0.82, 0.76),
-      turbidity: 3.2,
-      groundColor: vm.Vector3(0.24, 0.27, 0.32),
-      energy: 0.36,
+      mieColor: vm.Vector3(0.98, 0.92, 0.80),
+      turbidity: 1.6,
+      groundColor: vm.Vector3(0.28, 0.30, 0.33),
+      energy: 0.84,
     );
   }
 
