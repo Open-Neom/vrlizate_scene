@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:vrlizate/vrlizate.dart'
     show ControllerHand, VrSwimLocomotionUpdate;
 import 'package:vrlizate_mudras/vrlizate_mudras.dart'
-    show VrMudraCommandEngine, VrMudraFrameState;
+    show VrMudraCommandEngine, VrMudraFrameState, VrMudraSamplingPolicy;
 
 /// Live visual charging state painted directly over the user's tracked hand
 /// during a stationary **Pinch on Hold** (holographic Mini-Menu charging until
@@ -81,9 +81,15 @@ VoidCallback? vrOnHandBackHoldCommit;
 final ValueNotifier<VrSwimLocomotionUpdate> vrActiveSwimState =
     ValueNotifier<VrSwimLocomotionUpdate>(VrSwimLocomotionUpdate.idle);
 
-/// Shared live **vrlizate_mudras** orchestrator fed every frame by
-/// `StereoSceneView` and inspectable/recordable from `VrMudraCatalogPanel`.
-final VrMudraCommandEngine vrSharedMudraEngine = VrMudraCommandEngine();
+/// Shared live **vrlizate_mudras** orchestrator fed by `StereoSceneView` and
+/// inspectable/recordable from `VrMudraCatalogPanel`.
+///
+/// Uses [VrMudraSamplingPolicy.settledWindow] so visual hand tracking stays
+/// continuous while vMudra detection only evaluates on spaced windows once the
+/// hand has positioned/settled and differs from the previously classified pose.
+final VrMudraCommandEngine vrSharedMudraEngine = VrMudraCommandEngine(
+  samplingPolicy: VrMudraSamplingPolicy.settledWindow,
+);
 
 /// Reactive latest [VrMudraFrameState] exposed directly from
 /// [vrSharedMudraEngine] for HUD overlays and settings panels.
