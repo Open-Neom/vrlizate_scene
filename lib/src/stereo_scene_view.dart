@@ -2620,6 +2620,14 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
         view.scene,
         viewsBuilder: (_) {
           if (isHandheldMono) {
+            if (!constraints.biggest.isEmpty) {
+              _worldPanel.updateViewport(
+                constraints.biggest,
+                eyeDensity,
+                mono: true,
+                supersample: preset.tier.index >= VrQualityTier.high.index,
+              );
+            }
             return _rig.buildMonoViews();
           }
           final eyes = _rig.buildStereoViews();

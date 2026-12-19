@@ -61,8 +61,9 @@ class VrWorldPanelHost {
     Rect? left,
     Rect? right,
     bool supersample = false,
+    bool mono = false,
   }) {
-    _optics.update(size, density, left: left, right: right);
+    _optics.update(size, density, left: left, right: right, mono: mono);
     _supersample = supersample;
   }
 
@@ -82,7 +83,9 @@ class VrWorldPanelHost {
     if (_sampleElapsed < .0625) return false;
     final elapsed = _sampleElapsed;
     _sampleElapsed = 0;
-    final pixels = _optics.widestEyePixels(rig, _local, _activeWidth);
+    final pixels =
+        _optics.widestEyePixels(rig, _local, _activeWidth) *
+        (width / _activeWidth).clamp(1.0, 2.0);
     final next = panelDensity(
       pixels,
       texturePixelRatio,
@@ -299,7 +302,11 @@ class VrWorldPanelHost {
     );
     // Aim for a 13 pixel em at 10 logical units in a 736-wide catalog.
     _readingScale = pixels > 0 ? (1.3 * 736 / pixels).clamp(1.0, 1.35) : 1;
-    _pendingDensity = panelDensity(pixels, 1.5, supersample: _supersample);
+    _pendingDensity = panelDensity(
+      pixels * (width / _activeWidth).clamp(1.0, 2.0),
+      1.5,
+      supersample: _supersample,
+    );
     _surface = VrWorldPanelSurface(
       initialRatio: _pendingDensity,
       id: id,
@@ -665,7 +672,7 @@ class VrWorldPanelHost {
       return null;
     }
     if (mono) {
-      final camera = rig.eyeCamera(StereoEye.left);
+      final camera = rig.centerCamera();
       final ray = camera.screenPointToRay(point, size);
       if (!ray.direction.length2.isFinite || ray.direction.length2 < 1e-12) {
         return null;

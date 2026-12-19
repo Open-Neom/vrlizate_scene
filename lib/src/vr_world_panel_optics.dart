@@ -16,14 +16,26 @@ class VrWorldPanelOptics {
   Size _eye = Size.zero;
   double _density = 1;
 
-  void update(Size viewport, double pixelRatio, {Rect? left, Rect? right}) {
+  void update(
+    Size viewport,
+    double pixelRatio, {
+    Rect? left,
+    Rect? right,
+    bool mono = false,
+  }) {
     if (!viewport.isFinite || viewport.isEmpty) return;
-    if (_eye.width * 2 != viewport.width || _eye.height != viewport.height) {
-      _eye = Size(viewport.width / 2, viewport.height);
+    final targetEye = mono ? viewport : Size(viewport.width / 2, viewport.height);
+    if (_eye != targetEye) {
+      _eye = targetEye;
     }
     _density = pixelRatio.isFinite && pixelRatio > 0 ? pixelRatio : 1;
-    _left = left ?? _leftHalf;
-    _right = right ?? _rightHalf;
+    if (mono) {
+      _left = const Rect.fromLTWH(0, 0, 1, 1);
+      _right = const Rect.fromLTWH(0, 0, 1, 1);
+    } else {
+      _left = left ?? _leftHalf;
+      _right = right ?? _rightHalf;
+    }
   }
 
   bool contains(Offset eyeUv, {required bool left}) => (left ? _left : _right)

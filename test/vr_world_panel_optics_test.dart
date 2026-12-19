@@ -171,6 +171,14 @@ void main() {
         expect(optics.visible(corner, rig, null), isTrue);
       }
     }
+    // Mono 1D mode uses full viewport width & centerCamera() ray parity.
+    final monoOptics = VrWorldPanelOptics()..update(viewport, 1, mono: true);
+    expect(monoOptics.visible(center, rig, null), isTrue);
+    final screenPt = rig.centerCamera().worldToScreen(center, viewport)!;
+    final ray = rig.centerCamera().screenPointToRay(screenPt, viewport);
+    ray.direction.normalize();
+    final expectedDir = (center - rig.eyeCenter)..normalize();
+    expect(ray.direction.dot(expectedDir), closeTo(1.0, 1e-4));
   });
 
   testWidgets(
