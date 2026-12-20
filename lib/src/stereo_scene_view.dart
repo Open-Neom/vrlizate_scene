@@ -1087,6 +1087,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     _tapDetector = detector..start();
   }
 
+  // The optical frame adds/removes padding and a MediaQuery between mono
+  // and stereo. Keep the GPU view, its ticker and repaint listener together.
+  final _sceneViewKey = GlobalKey(debugLabel: 'stereo-scene-view');
   bool _sceneActive = false;
 
   void _syncSpatialTracking() {
@@ -2616,6 +2619,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     final canSupersample = preset.tier == VrQualityTier.high || preset.tier == VrQualityTier.ultra;
     // Keep one stable SceneView and ticker even when the experiment is toggled.
     final scene = LayoutBuilder(
+      key: _sceneViewKey,
       builder: (context, constraints) => SceneView(
         view.scene,
         viewsBuilder: (_) {
