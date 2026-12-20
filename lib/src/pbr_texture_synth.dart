@@ -120,6 +120,18 @@ class PbrTextureRequest {
         secondary: 0xFF4C8764,
       );
 
+  /// Weathered bark, one wrap around the trunk and two along its height.
+  /// Keep the untextured proxy close to the mean lit color of the wood.
+  const PbrTextureRequest.treeBark({int size = 256, int seed = 54})
+    : this(
+        PbrSurface.treeBark,
+        size: size,
+        seed: seed,
+        primary: 0xFFB49A77,
+        secondary: 0xFF57391D,
+        repeats: 4,
+      );
+
   /// Warm sediment, calibrated for two horizontal wraps per outcrop.
   const PbrTextureRequest.sandstone({int size = 256, int seed = 54})
     : this(
@@ -1065,18 +1077,30 @@ abstract final class PbrTextureSynth {
     final furrow = _Rgb.of(f.request.secondary);
     final cells = math.max(4, f.request.repeats);
     f.each((u, v, px) {
-      // Stretch vertically so bark ridges run along the trunk height (V axis).
-      final warp = (f.fbm(u, v, octaves: 3, cells: cells) - 0.5) * 0.09;
-      final uWarped = (u + warp) % 1.0;
-      final uSafe = uWarped < 0 ? uWarped + 1.0 : uWarped;
-      final major = f.fbm(uSafe, v, octaves: 4, cells: cells * 3, cellsY: (cells * .75).round());
-      final fibers = f.noise(uSafe, v, cells * 8, 910);
-      final ridgeMask = _smoothstep(0.30, 0.74, major);
-      px.height = 0.14 + 0.74 * ridgeMask + 0.12 * fibers;
-      px.albedo = _Rgb.lerp(furrow, ridge, ridgeMask).scaled(0.84 + 0.26 * fibers);
-      px.roughness = 0.94 - 0.14 * ridgeMask;
+      // The same warped coordinates drive both the deep folds and the
+      // finer splits. Integer periods keep all channels continuous at UV0.
+      final warp = f.fbm(u, v, octaves: 3, cells: cells) - .5;
+      final x = u + .09 * warp;
+      final major = f.fbm(
+        x, v,
+        octaves: 4,
+        cells: cells * 3,
+        cellsY: (cells * .75).round(),
+      );
+      final grain = f.noise(x, v, cells * 12, 910, cellsY: cells * 2);
+      final fibers = f.noise(x, v, cells * 24, 926, cellsY: cells * 6);
+      final fold = _smoothstep(.30, .74, major);
+      // Interrupt the grooves where the trunk swells. The narrow splits
+      // catch less skylight without painting a directional shadow on bark.
+      final split = (1 - _smoothstep(.10, .32, grain)) * (1 - .65 * fold);
+      final relief = .14 + .68 * fold + .10 * grain + .08 * fibers;
+      px.height = relief - .12 * split;
+      px.albedo = _Rgb.lerp(furrow, ridge, fold).scaled(
+        .80 + .20 * grain + .14 * fibers - .12 * split,
+      );
+      px.roughness = .92 - .12 * fold + .05 * (fibers - .5) + .04 * split;
       px.metallic = 0.0;
-      px.ao = 0.44 + 0.56 * ridgeMask;
+      px.ao = .44 + .56 * fold - .12 * split;
     });
   }
 

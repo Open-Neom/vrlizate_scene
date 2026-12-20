@@ -151,7 +151,13 @@ abstract final class PbrTextureLibrary {
       final ormSampling = budget.samplingForRole(VrTextureRole.ormData);
       if (useKtx2) {
         try {
-          final cachePrefix = 'proc_v2|$key';
+          // Only these generators changed their tile periods. Retain the
+          // cooked maps for every other surface on existing installations.
+          final version = switch (request.surface) {
+            PbrSurface.treeBark || PbrSurface.brushedGold => 3,
+            _ => 2,
+          };
+          final cachePrefix = 'proc_v$version|$key';
           var albedoBytes = await readCookedKtx2('$cachePrefix|color');
           var normalBytes = await readCookedKtx2('$cachePrefix|normal');
           var ormBytes = await readCookedKtx2('$cachePrefix|orm');

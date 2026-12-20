@@ -9,6 +9,12 @@ Una receta `PbrTextureRequest` describe una superficie. El motor puede generarla
 - Ambas recetas usan 256 × 256 por defecto. La semilla varía el detalle sin cambiar las coordenadas. Evita crear una textura distinta por instancia. Varía proporciones y orientación con datos estables de posición y conserva esa transformación al cambiar de nivel.
 - El cactus y la arenisca son dieléctricos. Usa metalicidad cero también en las representaciones lejanas sin textura. Elige una silueta simplificada que conserve los brazos y el borde de la roca. En estéreo decide el nivel desde el centro de ambos ojos y usa histéresis.
 
+## Corteza de bosque
+
+Usa `const PbrTextureRequest.treeBark()` tanto al vestir una escena como al exportar con `PbrWorldTextures.bake`. El tronco y las ramas comparten un juego de mapas de 256 × 256 y la semilla 54. U recorre la circunferencia una vez y V sigue el eje de cada rama. Usa dos repeticiones en V en el material o incorpóralas en las UV del GLB una sola vez. Para Bosque Vivo usamos `VrTextureRole.prop`, escala de normales 0,8 y metalicidad cero.
+
+Para la silueta lejana, usa color lineal aproximado (0,175, 0,110, 0,056) en los vértices del tronco y el tinte propio de las hojas en la copa. Estos valores corresponden a la receta predeterminada con oclusión aproximada. Si cambias la paleta, comprueba de nuevo su media en los niveles de mip. El material lejano puede compartir un solo lote con color por vértice. Un mundo que ya lleva recursos horneados conserva sus mapas hasta la siguiente exportación.
+
 ## Aplicación en vivo
 
 ```dart
