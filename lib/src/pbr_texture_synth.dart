@@ -92,6 +92,9 @@ enum PbrSurface {
 
   /// Cyberpunk anodized slate with orthogonal metallic traces and glowing vias.
   circuitNeon,
+
+  /// Opaque, overlapping leaves for a broadleaf crown or hedge.
+  broadleaf,
 }
 
 /// Everything a generator needs, in plain values so it crosses isolates.
@@ -130,6 +133,18 @@ class PbrTextureRequest {
         primary: 0xFFB49A77,
         secondary: 0xFF57391D,
         repeats: 4,
+      );
+
+  /// Layered, folded leaves baked into one opaque crown material.
+  const PbrTextureRequest.broadleaf({int size = 256, int seed = 57})
+    : this(
+        PbrSurface.broadleaf,
+        size: size,
+        seed: seed,
+        primary: 0xFFA4CD63,
+        secondary: 0xFF254122,
+        repeats: 14,
+        reliefStrength: 1.25,
       );
 
   /// Warm sediment, calibrated for two horizontal wraps per outcrop.
@@ -276,6 +291,8 @@ abstract final class PbrTextureSynth {
         _treeBark(field);
       case PbrSurface.brushedGold:
         _brushedGold(field);
+      case PbrSurface.broadleaf:
+        _broadleaf(field);
       case PbrSurface.circuitNeon:
         _circuitNeon(field);
     }
@@ -1082,7 +1099,8 @@ abstract final class PbrTextureSynth {
       final warp = f.fbm(u, v, octaves: 3, cells: cells) - .5;
       final x = u + .09 * warp;
       final major = f.fbm(
-        x, v,
+        x,
+        v,
         octaves: 4,
         cells: cells * 3,
         cellsY: (cells * .75).round(),
@@ -1101,6 +1119,55 @@ abstract final class PbrTextureSynth {
       px.roughness = .92 - .12 * fold + .05 * (fibers - .5) + .04 * split;
       px.metallic = 0.0;
       px.ao = .44 + .56 * fold - .12 * split;
+    });
+  }
+
+  static void _broadleaf(_Field f) {
+    final r = f.request;
+    final sun = _Rgb.of(r.primary);
+    final shade = _Rgb.of(r.secondary);
+    final cells = math.max(4, r.repeats);
+    // Two leaves per cell. Precompute their orientations once per tile.
+    // Maximum extent plus jitter stays below one cell on either axis.
+    final leaves = [
+      for (var i = 0; i < cells * cells * 2; ++i)
+        _Leaf(f, i % cells, i ~/ cells),
+    ];
+    f.each((u, v, px) {
+      final clump = f.fbm(u, v, octaves: 3, cells: 3);
+      final x = u * cells;
+      final y = v * cells;
+      final ix = x.floor();
+      final iy = y.floor();
+      var height = 0.0;
+      var tint = 0.0;
+      for (var j = iy - 1; j <= iy + 1; ++j) {
+        for (var i = ix - 1; i <= ix + 1; ++i) {
+          final start = (j % cells) * cells + i % cells;
+          for (var k = start; k < leaves.length; k += cells * cells) {
+            final leaf = leaves[k];
+            final dx = x - i - leaf.x;
+            final dy = y - j - leaf.y;
+            final along = (dx * leaf.c + dy * leaf.s) / leaf.length;
+            if (along.abs() >= 1) continue;
+            final across = (dy * leaf.c - dx * leaf.s) / leaf.width;
+            final fold = 1 - along * along - across.abs();
+            if (fold <= 0) continue;
+            final edge = _smoothstep(0, .20, fold);
+            final h = edge * (.34 + .34 * leaf.depth + .32 * fold);
+            if (h <= height) continue;
+            height = h;
+            tint = edge * (.31 + .36 * leaf.depth + .15 * fold + .13 * across);
+          }
+        }
+      }
+      final undergrowth = f.noise(u, v, cells * 3, 137);
+      final tone = (.54 * clump + .69 * tint + .20 * undergrowth - .15)
+          .clamp(0.0, 1.0);
+      px.albedo = _Rgb.lerp(shade, sun, tone);
+      px.height = .18 + .40 * clump + .32 * height;
+      px.roughness = .92 - .22 * height;
+      px.ao = .65 + .13 * clump + .22 * height;
     });
   }
 
@@ -1156,6 +1223,21 @@ abstract final class PbrTextureSynth {
     final t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     return t * t * (3 - 2 * t);
   }
+}
+
+final class _Leaf {
+  _Leaf(_Field field, int i, int j)
+    : x = .20 + .60 * field.hash(i, j, 120),
+      y = .20 + .60 * field.hash(i, j, 121),
+      length = .47 + .21 * field.hash(i, j, 122),
+      width = .20 + .14 * field.hash(i, j, 123),
+      depth = field.hash(i, j, 124) {
+    final angle = math.pi * 2 * field.hash(i, j, 125);
+    c = math.cos(angle);
+    s = math.sin(angle);
+  }
+  final double x, y, length, width, depth;
+  late final double c, s;
 }
 
 /// One texel's authored values before encoding.
