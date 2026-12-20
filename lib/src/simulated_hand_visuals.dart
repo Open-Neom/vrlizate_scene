@@ -248,6 +248,7 @@ class SimulatedHandVisuals {
         _handWorldRot,
         _unitScale,
       );
+      _nodes[base].markTransformDirty();
 
       final pinch = isTracked ? sample.pinchStrength.clamp(0.0, 1.0) : 0.0;
       for (var finger = 0; finger < _fingerOffsets.length; finger++) {
@@ -270,6 +271,7 @@ class SimulatedHandVisuals {
           _handWorldRot,
           _unitScale,
         );
+        _nodes[base + 1 + finger].markTransformDirty();
       }
 
       _position.setValues(
@@ -284,6 +286,7 @@ class SimulatedHandVisuals {
         _handWorldRot,
         _unitScale,
       );
+      _nodes[base + 6].markTransformDirty();
     }
   }
 

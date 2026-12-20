@@ -32,13 +32,15 @@ void main() {
       expect(a.normal, orderedEquals(b.normal));
       // Non-trivial albedo and normal relief variation.
       final uniqueR = <int>{};
-      final uniqueNx = <int>{};
+      // A horizontal brushed surface varies primarily across the grain (Y).
+      final normalAxis = surface == PbrSurface.brushedGold ? 1 : 0;
+      final uniqueSlope = <int>{};
       for (var i = 0; i < a.albedo.length; i += 4) {
         uniqueR.add(a.albedo[i]);
-        uniqueNx.add(a.normal[i]);
+        uniqueSlope.add(a.normal[i + normalAxis]);
       }
       expect(uniqueR.length, greaterThan(4), reason: '$surface albedo too flat');
-      expect(uniqueNx.length, greaterThan(4), reason: '$surface normal too flat');
+      expect(uniqueSlope.length, greaterThan(4), reason: '$surface normal too flat');
     }
   });
 

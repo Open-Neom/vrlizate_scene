@@ -56,6 +56,17 @@ void main() {
     final orientation = vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), pi / 2);
 
     hands.update(eye, orientation, 0);
+    // Force the scene graph to cache both hands, as it does after rendering.
+    final positions = [
+      for (final node in nodes) node.globalTransform.getTranslation(),
+    ];
+    final movedEye = eye + vm.Vector3(0.25, 0, 0);
+    hands.update(movedEye, orientation, 0);
+    for (var i = 0; i < nodes.length; i++) {
+      final offset = nodes[i].globalTransform.getTranslation() - positions[i];
+      expect(offset.distanceTo(vm.Vector3(.25, 0, 0)), lessThan(1e-6));
+    }
+    hands.update(eye, orientation, 0);
     final expectedPalm = orientation.rotated(vm.Vector3(0.17, -0.22, -0.56))
       ..add(eye);
     expect(nodes.first.position.distanceTo(expectedPalm), lessThan(1e-6));

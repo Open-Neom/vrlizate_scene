@@ -1069,7 +1069,7 @@ abstract final class PbrTextureSynth {
       final warp = (f.fbm(u, v, octaves: 3, cells: cells) - 0.5) * 0.09;
       final uWarped = (u + warp) % 1.0;
       final uSafe = uWarped < 0 ? uWarped + 1.0 : uWarped;
-      final major = f.fbm(uSafe, v * 0.25, octaves: 4, cells: cells * 3);
+      final major = f.fbm(uSafe, v, octaves: 4, cells: cells * 3, cellsY: (cells * .75).round());
       final fibers = f.noise(uSafe, v, cells * 8, 910);
       final ridgeMask = _smoothstep(0.30, 0.74, major);
       px.height = 0.14 + 0.74 * ridgeMask + 0.12 * fibers;
@@ -1086,8 +1086,8 @@ abstract final class PbrTextureSynth {
     final streaks = math.max(8, f.request.repeats * 4);
     f.each((u, v, px) {
       // Fine horizontal anisotropic brushing streaks.
-      final brush = f.noise(u * 0.125, v, streaks * 3, 940);
-      final micro = f.fbm(u * 0.25, v, octaves: 3, cells: streaks);
+      final brush = f.noise(u, v, (streaks * .375).round(), 940, cellsY: streaks * 3);
+      final micro = f.fbm(u, v, octaves: 3, cells: streaks ~/ 4, cellsY: streaks);
       final sheen = 0.45 * brush + 0.55 * micro;
       px.height = 0.42 + 0.16 * sheen;
       px.albedo = _Rgb.lerp(shadow, gold, 0.35 + 0.65 * sheen);
@@ -1227,37 +1227,41 @@ class _Field {
     return (h & 0xFFFFFF) / 0x1000000;
   }
 
-  /// Periodic value noise with [cells] lattice cells across the tile.
-  double noise(double u, double v, int cells, int salt) {
+  /// Periodic value noise with independent whole-cell periods on each axis.
+  double noise(double u, double v, int cells, int salt, {int? cellsY}) {
     final x = u * cells;
-    final y = v * cells;
+    final rows = cellsY ?? cells;
+    final y = v * rows;
     final x0 = x.floor();
     final y0 = y.floor();
     final fx = x - x0;
     final fy = y - y0;
     final sx = fx * fx * (3 - 2 * fx);
     final sy = fy * fy * (3 - 2 * fy);
-    int wrap(int a) => ((a % cells) + cells) % cells;
-    final a = hash(wrap(x0), wrap(y0), salt);
-    final b = hash(wrap(x0 + 1), wrap(y0), salt);
-    final c = hash(wrap(x0), wrap(y0 + 1), salt);
-    final d = hash(wrap(x0 + 1), wrap(y0 + 1), salt);
+    int wrapX(int a) => a % cells;
+    int wrapY(int a) => a % rows;
+    final a = hash(wrapX(x0), wrapY(y0), salt);
+    final b = hash(wrapX(x0 + 1), wrapY(y0), salt);
+    final c = hash(wrapX(x0), wrapY(y0 + 1), salt);
+    final d = hash(wrapX(x0 + 1), wrapY(y0 + 1), salt);
     final top = a + (b - a) * sx;
     final bottom = c + (d - c) * sx;
     return top + (bottom - top) * sy;
   }
 
   /// Fractal sum of [octaves] periodic noises, normalized to [0, 1].
-  double fbm(double u, double v, {required int octaves, required int cells}) {
+  double fbm(double u, double v, {required int octaves, required int cells, int? cellsY}) {
     var sum = 0.0;
     var amplitude = 1.0;
     var total = 0.0;
     var c = cells;
+    var rows = cellsY ?? cells;
     for (var i = 0; i < octaves; i++) {
-      sum += amplitude * noise(u, v, c, 100 + i);
+      sum += amplitude * noise(u, v, c, 100 + i, cellsY: rows);
       total += amplitude;
       amplitude *= 0.5;
       c *= 2;
+      rows *= 2;
     }
     return sum / total;
   }

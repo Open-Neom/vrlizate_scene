@@ -404,11 +404,11 @@ void paintVrHandLaser(Canvas canvas, Size size, Offset start, Offset end) {
   if (!start.isFinite || !end.isFinite) return;
   canvas.save();
   canvas.clipRect(Offset.zero & size);
+  // A bounded halo avoids a blur pass per eye and keeps the glow at the tip.
   final glowPaint = Paint()
-    ..color = const Color(0x5500E5FF)
+    ..color = const Color(0x4400E5FF)
     ..strokeWidth = 6.0
-    ..strokeCap = StrokeCap.round
-    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0);
+    ..strokeCap = StrokeCap.round;
   final beamPaint = Paint()
     ..color = const Color(0xE674F9FF)
     ..strokeWidth = 2.2

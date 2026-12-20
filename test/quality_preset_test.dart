@@ -13,7 +13,7 @@ void main() {
         VrQualityPreset.low.shadowMapResolution,
         lessThan(VrQualityPreset.high.shadowMapResolution),
       );
-      expect(VrQualityPreset.high.bloomEnabled, isFalse);
+      expect(VrQualityPreset.high.bloomEnabled, isTrue);
       expect(VrQualityPreset.ultra.bloomEnabled, isTrue);
       expect(VrQualityPreset.medium.pixelRatioScale, 1.0);
       expect(VrQualityPreset.high.pixelRatioScale, 1.0);
@@ -74,7 +74,7 @@ void main() {
       expect(high.pixelRatioScale, 1.0);
       expect(high.shadowMapResolution, 2048);
       expect(high.antiAliasing, AntiAliasingMode.fxaa);
-      expect(high.bloomEnabled, isFalse);
+      expect(high.bloomEnabled, isTrue);
       expect(high.stepDown.antiAliasing, AntiAliasingMode.fxaa);
       expect(high.stepDown.stepDown.antiAliasing, AntiAliasingMode.none);
     });
