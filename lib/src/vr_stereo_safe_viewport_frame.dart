@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:vrlizate_commons/vrlizate_commons.dart' show VrScopedProvider;
 
 import 'stereo_head_rig.dart' show vrHandheldConsoleMode;
@@ -26,7 +26,7 @@ class VrStereoSafeViewportFrame extends StatelessWidget {
     required this.child,
     this.settings,
     this.isStereoOverride,
-    this.backgroundColor = Colors.black,
+    this.backgroundColor = const Color(0xff000000),
   });
 
   final Widget child;
@@ -37,6 +37,7 @@ class VrStereoSafeViewportFrame extends StatelessWidget {
   final bool? isStereoOverride;
 
   /// Outer bezel fill color (defaults to pure OLED black `#000000`).
+  /// A fully transparent background leaves the scene below interactive.
   final Color backgroundColor;
 
   /// Returns `true` when an ancestor [VrStereoSafeViewportFrame] has already
@@ -75,6 +76,16 @@ class VrStereoSafeViewportFrame extends StatelessWidget {
     );
   }
 
+  Widget _withBackground(Widget content) {
+    // A transparent ColoredBox still blocks taps outside the HUD controls.
+    if (backgroundColor.a == 0) return content;
+    return ColoredBox(
+      key: const ValueKey('vr_stereo_safe_viewport_frame'),
+      color: backgroundColor,
+      child: content,
+    );
+  }
+
   Widget _buildFramed(
     BuildContext context, {
     required bool isStereo,
@@ -83,10 +94,8 @@ class VrStereoSafeViewportFrame extends StatelessWidget {
     if (!isStereo || !preset.hasMargin) {
       return child;
     }
-    return ColoredBox(
-      key: const ValueKey('vr_stereo_safe_viewport_frame'),
-      color: backgroundColor,
-      child: LayoutBuilder(
+    return _withBackground(
+      LayoutBuilder(
         builder: (context, constraints) {
           final maxW = constraints.maxWidth;
           final maxH = constraints.maxHeight;

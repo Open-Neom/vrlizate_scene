@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vrlizate_scene/vrlizate_scene.dart';
 
@@ -155,7 +155,10 @@ void main() {
         Size? observedSize;
         EdgeInsets? observedPadding;
 
-        Widget buildProbe({required bool isStereo}) {
+        Widget buildProbe({
+          required bool isStereo,
+          Color background = const Color(0xff000000),
+        }) {
           return MediaQuery(
             data: const MediaQueryData(
               size: Size(1000, 500),
@@ -169,6 +172,7 @@ void main() {
                   height: 500,
                   child: VrStereoSafeViewportFrame(
                     isStereoOverride: isStereo,
+                    backgroundColor: background,
                     settings: settings,
                     // Nested frame must NOT double-pad.
                     child: VrStereoSafeViewportFrame(
@@ -201,6 +205,15 @@ void main() {
         expect(observedSize, const Size(880, 450));
         // 32 px notch & 10 px top inset fully absorbed by 60x25 black border.
         expect(observedPadding, EdgeInsets.zero);
+
+        // A HUD above an existing scene still needs the same optical margins.
+        await tester.pumpWidget(
+          buildProbe(isStereo: true, background: const Color(0x00000000)),
+        );
+        expect(find.byType(ColoredBox), findsNothing);
+        expect(observedSize, const Size(880, 450));
+        expect(observedPadding, EdgeInsets.zero);
+        await tester.pumpWidget(buildProbe(isStereo: true));
 
         // 3) Live change to comfortable (10% X, 8% Y) -> 800x420.
         settings.vrViewportMarginPreset = VrViewportMarginPreset.comfortable;
