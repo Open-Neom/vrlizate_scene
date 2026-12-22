@@ -5,6 +5,7 @@ import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../domain/services/vr_depth_color_palette.dart';
+import 'simulated_finger_pose.dart';
 import 'vr_sculpted_geometry.dart';
 import 'vr_spatial_tracking.dart';
 
@@ -27,6 +28,14 @@ class SimulatedHandVisuals {
     meshBuilder,
   }) {
     final customMesh = meshBuilder;
+    final geometry = customMesh == null
+        ? VrSculptedGeometry.capsule(
+            radius: .0055,
+            height: SimulatedFingerPose.segmentLength,
+            capRings: 2,
+            segments: 8,
+          )
+        : null;
     for (var side = 0; side < 2; side++) {
       final sideName = side == 0 ? 'r' : 'l';
       final handMat = PhysicallyBasedMaterial()
@@ -68,24 +77,36 @@ class SimulatedHandVisuals {
               ),
               handMat,
             );
-      final fingerMesh = customMesh != null
-          ? customMesh(vm.Vector3(0.010, 0.010, 0.032), handMat)
-          : Mesh(
-              VrSculptedGeometry.beveledBox(
-                vm.Vector3(0.010, 0.010, 0.032),
-                cornerRadius: 0.0048,
-                bevelZ: 0.0048,
-                cornerSegments: 4,
-              ),
-              handMat,
-            );
       final tipMesh = customMesh != null
           ? customMesh(vm.Vector3(0.019, 0.019, 0.019), tipMat)
           : Mesh(SphereGeometry(radius: 0.0095), tipMat);
 
-      _add('holo_palm_$sideName', palmMesh);
-      for (var finger = 0; finger < 5; finger++) {
-        _add('holo_finger_${sideName}_$finger', fingerMesh);
+      final palm = _add('holo_palm_$sideName', palmMesh);
+      if (geometry != null) {
+        // Both hands reuse the same mesh. Each hand submits one batch with
+        // its own depth tint, shared by the two eye views.
+        final batch = InstancedMesh(geometry: geometry, material: handMat);
+        for (final transform in _pose.segments) {
+          batch.addInstance(transform);
+        }
+        palm.addComponent(InstancedMeshComponent(batch));
+        _batches.add(batch);
+      } else {
+        // A custom builder may supply arbitrary mesh primitives. Preserve
+        // its five named anchors and parent the distal parts to the palm.
+        final fingerMesh = customMesh!(
+          vm.Vector3(.011, SimulatedFingerPose.segmentLength, .011),
+          handMat,
+        );
+        for (var i = 0; i < 5; i++) {
+          _add('holo_finger_${sideName}_$i', fingerMesh);
+          final distal =
+              Node(name: 'holo_tip_joint_${sideName}_$i', mesh: fingerMesh)
+                ..raycastable = false
+                ..shadowCastingMode = ShadowCastingMode.off;
+          palm.add(distal);
+          _distals.add(distal);
+        }
       }
       _add('holo_tip_$sideName', tipMesh);
     }
@@ -106,28 +127,26 @@ class SimulatedHandVisuals {
   final List<Node> _nodes = [];
   final List<vm.Vector3?> _smoothedRelBySide = <vm.Vector3?>[null, null];
   final vm.Vector3 _handCenter = vm.Vector3.zero();
-  final vm.Vector3 _position = vm.Vector3.zero();
+  final _pose = SimulatedFingerPose();
+  final _batches = <InstancedMesh>[];
+  final _distals = <Node>[];
+  int get _stride => _batches.isEmpty ? 7 : 2;
   final vm.Vector3 _unitScale = vm.Vector3.all(1.0);
   final vm.Quaternion _handWorldRot = vm.Quaternion.identity();
 
-  static const _fingerOffsets = [
-    (-0.028, 0.004, -0.032),
-    (-0.012, 0.007, -0.048),
-    (0.004, 0.007, -0.052),
-    (0.018, 0.005, -0.044),
-    (0.032, 0.003, -0.036),
-  ];
-
-  void _add(String name, Mesh mesh) {
-    final node = Node(name: name, mesh: mesh)..raycastable = false;
+  Node _add(String name, Mesh mesh) {
+    final node = Node(name: name, mesh: mesh)
+      ..raycastable = false
+      ..shadowCastingMode = ShadowCastingMode.off;
     _nodes.add(node);
     parent.add(node);
+    return node;
   }
 
   void _setSideVisible(int side, bool visible) {
-    final base = side * 7;
+    final base = side * _stride;
     if (_nodes[base].visible == visible) return;
-    for (var i = 0; i < 7; i++) {
+    for (var i = 0; i < _stride; i++) {
       _nodes[base + i].visible = visible;
     }
   }
@@ -158,7 +177,7 @@ class SimulatedHandVisuals {
     for (var side = 0; side < 2; side++) {
       // side == 0 is right ('r'), side == 1 is left ('l')
       final mirror = side == 0 ? 1.0 : -1.0;
-      final base = side * 7;
+      final base = side * _stride;
       final sample = side == 0 ? trackedHands?.right : trackedHands?.left;
       final isTracked = sample != null && sample.isTracked;
 
@@ -175,14 +194,15 @@ class SimulatedHandVisuals {
       double handDistanceMeters;
       if (isTracked) {
         final rawRel = sample.headRelativeMeters;
-        final targetLocal = vm.Vector3(
-          // flutter_scene's screenRight is -X at rest; negate +X user-right so
-          // the right hand renders on the right viewport side matching laserX.
-          (-rawRel.x).clamp(-0.68, 0.68),
-          rawRel.y.clamp(-0.58, 0.48),
-          // Ergonomic minimum stereo distance (-0.48m): never "muy pegado"!
-          rawRel.z.clamp(-1.35, -0.48),
-        );
+        final targetLocal = _handCenter
+          ..setValues(
+            // flutter_scene's screenRight is -X at rest; negate +X user-right so
+            // the right hand renders on the right viewport side matching laserX.
+            (-rawRel.x).clamp(-0.68, 0.68),
+            rawRel.y.clamp(-0.58, 0.48),
+            // Ergonomic minimum stereo distance (-0.48m): never "muy pegado"!
+            rawRel.z.clamp(-1.35, -0.48),
+          );
         final prev = _smoothedRelBySide[side];
         if (prev == null) {
           _smoothedRelBySide[side] = targetLocal.clone();
@@ -206,7 +226,7 @@ class SimulatedHandVisuals {
       final handColor = colorByDepth
           ? VrDepthColorPalette.colorForDistanceMeters(handDistanceMeters)
           : glowColor;
-      final isPinch = isTracked && sample.isPinching;
+      final isPinch = isTracked && sample.isPrimaryPinching;
       final isRaised = isTracked && sample.raised;
       final confAlpha = isTracked
           ? (0.68 * sample.confidence.clamp(0.30, 1.0))
@@ -250,43 +270,36 @@ class SimulatedHandVisuals {
       );
       _nodes[base].markTransformDirty();
 
-      final pinch = isTracked ? sample.pinchStrength.clamp(0.0, 1.0) : 0.0;
-      for (var finger = 0; finger < _fingerOffsets.length; finger++) {
-        final offset = _fingerOffsets[finger];
-        final flex = isTracked
-            ? -pinch * (finger <= 1 ? 0.016 : 0.008)
-            : sin(seconds * 1.8 + finger + side * 1.5) * 0.003;
-        final pinchPullX = (finger == 0 ? 0.014 : (finger == 1 ? -0.008 : 0.0)) *
-            pinch;
-        final pinchPullZ = (finger <= 1 ? 0.014 : 0.0) * pinch;
-        _position.setValues(
-          mirror * (offset.$1 + pinchPullX),
-          offset.$2 + flex,
-          offset.$3 + pinchPullZ,
+      final palmTransform = _nodes[base].localTransform;
+      _pose.solve(
+        isTracked ? sample : null,
+        isTracked ? -mirror : mirror,
+        seconds * 1.8 + side * 1.5,
+      );
+      if (_batches.isNotEmpty) {
+        // Mirroring is baked into joint positions, so scale stays positive.
+        _batches[side].updateInstanceTransforms(
+          _pose.copyToBatch,
+          recomputeWinding: false,
         );
-        _handWorldRot.rotate(_position);
-        _position.add(_handCenter);
-        _nodes[base + 1 + finger].localTransform.setFromTranslationRotationScale(
-          _position,
-          _handWorldRot,
-          _unitScale,
-        );
-        _nodes[base + 1 + finger].markTransformDirty();
+      } else {
+        for (var i = 0; i < 5; i++) {
+          final proximal = _nodes[base + 1 + i];
+          proximal.localTransform
+            ..setFrom(palmTransform)
+            ..multiply(_pose.segments[i * 2]);
+          proximal.markTransformDirty();
+          final distal = _distals[side * 5 + i];
+          distal.localTransform.setFrom(_pose.segments[i * 2 + 1]);
+          distal.markTransformDirty();
+        }
       }
-
-      _position.setValues(
-        mirror * (-0.012 - 0.008 * pinch),
-        0.007 - 0.008 * pinch,
-        -0.048 + 0.014 * pinch,
-      );
-      _handWorldRot.rotate(_position);
-      _position.add(_handCenter);
-      _nodes[base + 6].localTransform.setFromTranslationRotationScale(
-        _position,
-        _handWorldRot,
-        _unitScale,
-      );
-      _nodes[base + 6].markTransformDirty();
+      final indicator = _nodes[base + _stride - 1];
+      final tip = _pose.tip;
+      indicator.localTransform
+        ..setFrom(palmTransform)
+        ..translateByDouble(tip.x, tip.y, tip.z, 1);
+      indicator.markTransformDirty();
     }
   }
 
@@ -295,5 +308,7 @@ class SimulatedHandVisuals {
       parent.remove(node);
     }
     _nodes.clear();
+    _batches.clear();
+    _distals.clear();
   }
 }

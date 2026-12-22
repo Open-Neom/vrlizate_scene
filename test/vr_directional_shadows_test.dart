@@ -111,4 +111,24 @@ void main() {
       expect(light.shadowFadeRange, 2);
     }
   });
+
+  test('contactShadows and contactShadowDistance validate and apply cleanly', () {
+    final light = DirectionalLight(castsShadow: true);
+    const VrDirectionalShadowSettings(
+      cacheStaticShadows: true,
+      contactShadows: true,
+      contactShadowDistance: 0.30,
+    ).applyTo(light);
+    expect(light.cacheStaticShadows, isTrue);
+    expect(light.contactShadows, isTrue);
+    expect(light.contactShadowDistance, closeTo(0.30, 1e-6));
+
+    expect(
+      () => const VrDirectionalShadowSettings(
+        contactShadowDistance: 0,
+      ).applyTo(light),
+      throwsArgumentError,
+    );
+    expect(light.contactShadowDistance, closeTo(0.30, 1e-6));
+  });
 }

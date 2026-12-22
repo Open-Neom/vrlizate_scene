@@ -455,6 +455,59 @@ void main() {
       expect(binding.callbacks.length, baseline);
     },
   );
+
+  testWidgets(
+    'ADPF thermal headroom triggers proactive pressure at >= 0.95 and recovers under benign LIGHT status when <= 0.78',
+    (tester) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      int? status = 1; // THERMAL_STATUS_LIGHT (e.g. S25 Ultra at ~35 C)
+      double? headroom = 0.96;
+      var pressure = 0;
+      var recoveries = 0;
+      final hintTargets = <int>[];
+      final hintWorks = <int>[];
+      int clock() => binding.clock.now().microsecondsSinceEpoch;
+      void reportFastFrames() {
+        final now = clock();
+        binding.report([
+          _timing(build: 3000, raster: 3000, finish: now - 10000),
+          _timing(build: 3000, raster: 3000, finish: now),
+        ]);
+      }
+
+      final monitor = VrFrameQualityMonitor(
+        policy: VrFrameQualityPolicy(targetRefreshRateHz: 120, windowFrames: 2),
+        binding: binding,
+        clockMicroseconds: clock,
+        readThermalStatus: () async => status,
+        readThermalHeadroom: () async => headroom,
+        onPerformanceHintTarget: hintTargets.add,
+        onPerformanceHintWork: hintWorks.add,
+        onPressure: () => pressure++,
+        onRecovery: () => recoveries++,
+      )..setActive(true);
+      addTearDown(monitor.dispose);
+
+      // 1. High ADPF headroom (>= 0.95) proactively triggers pressure even though status == 1 (< 3).
+      await tester.pump(Duration.zero);
+      expect(pressure, 1);
+      expect(hintTargets, contains(8333));
+
+      // 2. Headroom cools to 0.65 while status stays LIGHT (1) -> recovers after 15 s (2 polls).
+      headroom = 0.65;
+      await tester.pump(const Duration(seconds: 10)); // t=10s: first cool ADPF poll
+      expect(recoveries, 0);
+      await tester.pump(const Duration(seconds: 10)); // t=20s: 10s cool (< 15s)
+      expect(recoveries, 0);
+      await tester.pump(const Duration(seconds: 9));
+      reportFastFrames();
+      await tester.pump(const Duration(seconds: 1)); // t=30s: 20s cool (>= 15s) + healthy frames
+      expect(recoveries, 1);
+      expect(hintWorks, isNotEmpty);
+
+      monitor.dispose();
+    },
+  );
 }
 
 class _QualityProbe extends StatefulWidget {

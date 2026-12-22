@@ -16,6 +16,8 @@ final class VrDirectionalShadowSettings {
     this.fadeRange,
     this.castsShadow,
     this.cacheStaticShadows,
+    this.contactShadows,
+    this.contactShadowDistance,
   });
 
   /// Mobile quality mapping used by the streamed OpenWorld demo.
@@ -45,8 +47,8 @@ final class VrDirectionalShadowSettings {
   );
 
   final int? mapResolution, cascadeCount;
-  final double? maxDistance, softness, fadeRange;
-  final bool? castsShadow, cacheStaticShadows;
+  final double? maxDistance, softness, fadeRange, contactShadowDistance;
+  final bool? castsShadow, cacheStaticShadows, contactShadows;
 
   /// Validates the whole request before changing any property on [light].
   void applyTo(DirectionalLight light) {
@@ -55,11 +57,13 @@ final class VrDirectionalShadowSettings {
     final distance = maxDistance;
     final soft = softness;
     final fade = fadeRange;
+    final contactDist = contactShadowDistance;
     if ((resolution != null && resolution < 1) ||
         (cascades != null && (cascades < 1 || cascades > 4)) ||
         (distance != null && (!distance.isFinite || distance <= 0)) ||
         (soft != null && (!soft.isFinite || soft < 0)) ||
-        (fade != null && (!fade.isFinite || fade < 0))) {
+        (fade != null && (!fade.isFinite || fade < 0)) ||
+        (contactDist != null && (!contactDist.isFinite || contactDist <= 0))) {
       throw ArgumentError('Invalid directional shadow settings.');
     }
     if (resolution != null) light.shadowMapResolution = resolution;
@@ -71,5 +75,7 @@ final class VrDirectionalShadowSettings {
     if (cacheStaticShadows != null) {
       light.cacheStaticShadows = cacheStaticShadows!;
     }
+    if (contactShadows != null) light.contactShadows = contactShadows!;
+    if (contactDist != null) light.contactShadowDistance = contactDist;
   }
 }

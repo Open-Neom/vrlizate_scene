@@ -61,8 +61,8 @@ import 'vr_scene_input_controller.dart';
 import 'vr_scene_home_control_lifecycle.dart';
 import 'vr_stereo_scene_layers.dart';
 import 'vr_stereo_safe_viewport_frame.dart';
-import 'vr_lens_warp_post_process.dart';
 import 'vr_sgsr_upscale_post_process.dart';
+import 'vr_stereo_composite_post_process.dart';
 import 'vr_graphics_comfort_settings.dart';
 import 'stereo_hud_overlay.dart';
 import 'vr_predictive_motion_culler.dart';
@@ -158,6 +158,7 @@ class StereoSceneView extends StatefulWidget {
     this.dynamicScaling = true,
     this.targetRefreshRateHz,
     this.readThermalStatus,
+    this.readThermalHeadroom,
     this.qualityContext,
     this.onQualityChanged,
     this.onTick,
@@ -410,7 +411,19 @@ class StereoSceneView extends StatefulWidget {
   /// (`onRecovery`) across every scene rather than one-way degradation.
   static Future<int?> Function()? defaultReadThermalStatus;
 
+  /// Optional host-registered Android ADPF predictive thermal headroom reader
+  /// (`PowerManager.getThermalHeadroom(10)`). Allows faster, accurate quality
+  /// recovery on flagships without getting trapped at `low` under benign LIGHT
+  /// thermal status (`1`), and proactive step-down before hard throttling.
+  static Future<double?> Function()? defaultReadThermalHeadroom;
+
+  /// Optional host-registered Android ADPF `PerformanceHintManager` callbacks
+  /// (`setPerformanceHintTargetUs` / `reportPerformanceHintWorkUs`).
+  static void Function(int targetBudgetUs)? defaultOnPerformanceHintTarget;
+  static void Function(int actualWorkUs)? defaultOnPerformanceHintWork;
+
   final Future<int?> Function()? readThermalStatus;
+  final Future<double?> Function()? readThermalHeadroom;
 
   /// Change this value when replacing content within a retained [scene].
   /// The new workload starts with fresh frame and thermal evidence.
@@ -534,10 +547,30 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
   final Map<String, Node> _nodesByName = {};
   final _gazeLifecycle = VrSceneGazeLifecycle();
   bool _sgsrShaderReady = false;
+  bool _compositeSgsrReady = false;
 
   void _onSgsrShaderReadyChanged(bool ready) {
     if (_sgsrShaderReady == ready || !mounted) return;
     setState(() => _sgsrShaderReady = ready);
+  }
+
+  void _onCompositeSgsrReadyChanged(bool ready) {
+    if (_compositeSgsrReady == ready || !mounted) return;
+    setState(() => _compositeSgsrReady = ready);
+  }
+
+  bool _isSgsrActiveReady(
+    VrSgsrUpscaleConfig cfg, {
+    required bool isHandheldMono,
+  }) {
+    if (!cfg.isActive) return false;
+    final fused = VrStereoCompositePostProcess.canFuse(
+      lensWarpEnabled: !isHandheldMono,
+      profile: _viewerProfile,
+      sgsrConfig: cfg,
+      stereoSplit: !isHandheldMono,
+    );
+    return fused ? _compositeSgsrReady : _sgsrShaderReady;
   }
   final ValueNotifier<double> _dwellProgress = ValueNotifier(0);
   final ValueNotifier<double> _zenithProgress = ValueNotifier(0);
@@ -1449,7 +1482,8 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
           final sgsrCfg =
               view.sgsrUpscale ??
               gfxSettings.resolveSgsrConfig(activePreset, isStereo: isStereo);
-          final effScale = (sgsrCfg.isActive && _sgsrShaderReady)
+          final effScale =
+              _isSgsrActiveReady(sgsrCfg, isHandheldMono: !isStereo)
               ? sgsrCfg.internalRenderScale
               : 1.0;
           final texStats = VrKtx2TextureLoader.stats.value;
@@ -2568,6 +2602,13 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     _qualityMonitor.setThermalStatusReader(
       view.readThermalStatus ?? StereoSceneView.defaultReadThermalStatus,
     );
+    _qualityMonitor.setThermalHeadroomReader(
+      view.readThermalHeadroom ?? StereoSceneView.defaultReadThermalHeadroom,
+    );
+    _qualityMonitor.setPerformanceHintCallbacks(
+      onTarget: StereoSceneView.defaultOnPerformanceHintTarget,
+      onWork: StereoSceneView.defaultOnPerformanceHintWork,
+    );
     _qualityMonitor.setActiveForContext(context, enabled: view.dynamicScaling);
   }
 
@@ -2610,8 +2651,14 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     final sgsrConfig =
         view.sgsrUpscale ??
         gfxSettings.resolveSgsrConfig(preset, isStereo: !isHandheldMono);
+    final fuseComposite = VrStereoCompositePostProcess.canFuse(
+      lensWarpEnabled: !isHandheldMono,
+      profile: _viewerProfile,
+      sgsrConfig: sgsrConfig,
+      stereoSplit: !isHandheldMono,
+    );
     final activeSgsrScale =
-        (sgsrConfig.isActive && _sgsrShaderReady)
+        _isSgsrActiveReady(sgsrConfig, isHandheldMono: isHandheldMono)
         ? sgsrConfig.internalRenderScale
         : 1.0;
 
@@ -2718,11 +2765,15 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
 
     final effectiveGaze = view.gazeEnabled || _systemGazeEnabled;
     final canShowHandLaser = _handBridge != null;
-    final baseStereoTree = VrLensWarpPostProcess(
+    final baseStereoTree = VrStereoCompositePostProcess(
       onFilterActiveChanged: (value) => _lensWarpActive = value,
-      enabled: !isHandheldMono,
+      onSgsrReadyChanged: _onCompositeSgsrReadyChanged,
+      lensWarpEnabled: !isHandheldMono,
       profile: _viewerProfile,
       stereoImageInsetOverride: view.stereoImageInset,
+      sgsrConfig: fuseComposite ? sgsrConfig : null,
+      effectiveRenderScale: preset.pixelRatioScale * activeSgsrScale,
+      stereoSplit: !isHandheldMono,
       child: VrStereoSceneLayers(
         // Keep this wrapper even when both gestures are disabled. The viewport
         // and its captured native children must survive presentation changes.
@@ -2783,7 +2834,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
               metaData: vrSceneBackgroundSurfaceMarker,
               behavior: HitTestBehavior.translucent,
               child: VrSgsrUpscalePostProcess(
-                config: sgsrConfig,
+                config: fuseComposite ? VrSgsrUpscaleConfig.disabled : sgsrConfig,
                 effectiveRenderScale: preset.pixelRatioScale * activeSgsrScale,
                 stereoSplit: !isHandheldMono,
                 onShaderReadyChanged: _onSgsrShaderReadyChanged,

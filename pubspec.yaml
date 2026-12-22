@@ -49,3 +49,4 @@ flutter:
   shaders:
     - shaders/vr_lens_warp.frag
     - shaders/vr_sgsr1_upscale.frag
+    - shaders/vr_stereo_composite.frag

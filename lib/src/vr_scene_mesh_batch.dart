@@ -9,6 +9,7 @@ final class VrSceneMeshBatch {
     required Material material,
     String name = '',
     ShadowCastingMode shadowCastingMode = ShadowCastingMode.on,
+    bool shadowStatic = false,
     bool raycastable = true,
     bool visible = true,
   }) : mesh = InstancedMesh(
@@ -20,6 +21,7 @@ final class VrSceneMeshBatch {
       ..raycastable = raycastable
       ..visible = visible
       ..shadowCastingMode = shadowCastingMode
+      ..shadowStatic = shadowStatic
       ..addComponent(InstancedMeshComponent(mesh));
   }
 

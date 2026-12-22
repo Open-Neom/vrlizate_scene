@@ -238,3 +238,81 @@ final class VrActorAnimation {
     }
   }
 }
+
+/// Automatic playback of a freshly imported, unattached GLB. Attach [root]
+/// to the scene and register this listener once for both eyes. The scene owns
+/// clip time. Only the crossfade is advanced by [beforeTick].
+final class VrModelPlayback extends fs.SceneTickListener {
+  /// Null preserves simultaneous authored clips, even for named actions.
+  VrModelPlayback(fs.Node model, {VrActorAction? action}) {
+    final targets = action == null ? const <String>{} : _actorTargets(model);
+    // Scene normalizes weights across a player's entire clip list. Use a
+    // separate parent for the environment so it cannot dilute the pose.
+    root = targets.isEmpty ? model : (fs.Node()..add(model));
+    for (final animation in model.parsedAnimations) {
+      if (!animation.endTime.isFinite || animation.endTime <= 0) continue;
+      if (targets.isNotEmpty &&
+          animation.channels.any(
+            (c) => targets.contains(c.bindTarget.nodeName),
+          )) {
+        continue;
+      }
+      _ambient.add(
+        root.createAnimationClip(animation)
+          ..loop = true
+          ..weight = 1.0
+          ..play(),
+      );
+    }
+    if (targets.isNotEmpty) {
+      _actor = VrActorAnimation(actor: model)..play(action!);
+    }
+  }
+
+  late final fs.Node root;
+  final _ambient = <fs.AnimationClip>[];
+  VrActorAnimation? _actor;
+  VrActorAnimation? get actor => _actor;
+
+  // Require a common animated property on a real joint across all three
+  // actions. A label such as "Wave" alone could equally mean moving water.
+  static Set<String> _actorTargets(fs.Node model) {
+    final targets = <String>{};
+    Set<(String, int)>? shared;
+    for (final name in VrActorAnimation.defaultClipNames.values) {
+      final matches = model.parsedAnimations.where((a) => a.name == name);
+      if (matches.length != 1) return const {};
+      final clip = matches.single;
+      if (!clip.endTime.isFinite || clip.endTime <= 0) return const {};
+      final keys = <(String, int)>{};
+      for (final channel in clip.channels) {
+        final bind = channel.bindTarget;
+        if (bind.nodeName.isEmpty) continue;
+        keys.add((bind.nodeName, bind.property.index));
+        targets.add(bind.nodeName);
+      }
+      shared = shared == null ? keys : shared.intersection(keys);
+      if (shared.isEmpty) return const {};
+    }
+    if (shared == null ||
+        !shared.any(
+          (key) => key.$1 == model.name || model.getChildByName(key.$1) != null,
+        )) {
+      return const {};
+    }
+    return targets;
+  }
+
+  @override
+  void beforeTick(double deltaSeconds) => _actor?.tick(deltaSeconds);
+
+  void dispose() {
+    _actor?.dispose();
+    _actor = null;
+    for (final clip in _ambient) {
+      clip.pause();
+      root.removeAnimationClip(clip);
+    }
+    _ambient.clear();
+  }
+}

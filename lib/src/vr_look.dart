@@ -29,6 +29,7 @@ class VrLook {
     this.bloomIntensity = 0.2,
     this.bloomThreshold = 1.0,
     this.vignetteIntensity = 0.0,
+    this.inheritFog = false,
     this.fogColor,
     this.fogVisibilityMeters = 0.0,
     this.ambientOcclusion = false,
@@ -69,6 +70,10 @@ class VrLook {
   /// Vignette strength (0 = off). A mild vignette also reduces peripheral
   /// motion sickness in VR.
   final double vignetteIntensity;
+
+  /// Keep all atmospheric parameters already installed by a world, including
+  /// disabled fog, when changing graphics presets. Takes priority over fogColor.
+  final bool inheritFog;
 
   /// Fog color (linear, not sRGB). Null disables fog.
   final vm.Vector3? fogColor;
@@ -167,8 +172,9 @@ class VrLook {
     }
     s.exposure = (exposure.isFinite && exposure >= 0.0) ? exposure : 1.0;
 
-    final safeSat =
-        (saturation.isFinite && saturation >= 0.0) ? saturation : 1.0;
+    final safeSat = (saturation.isFinite && saturation >= 0.0)
+        ? saturation
+        : 1.0;
     final safeCon = (contrast.isFinite && contrast >= 0.0) ? contrast : 1.0;
     final grading = safeSat != 1.0 || safeCon != 1.0;
     s.colorGradingEnabled = grading;
@@ -177,12 +183,12 @@ class VrLook {
       s.contrast = safeCon;
     }
 
-    final safeBloom =
-        (bloomIntensity.isFinite && bloomIntensity > 0.0) ? bloomIntensity : 0.0;
-    final safeBloomThresh =
-        (bloomThreshold.isFinite && bloomThreshold >= 0.0)
-            ? bloomThreshold
-            : 1.0;
+    final safeBloom = (bloomIntensity.isFinite && bloomIntensity > 0.0)
+        ? bloomIntensity
+        : 0.0;
+    final safeBloomThresh = (bloomThreshold.isFinite && bloomThreshold >= 0.0)
+        ? bloomThreshold
+        : 1.0;
     final bloom = preset.bloomEnabled && safeBloom > 0.0;
     s.bloomEnabled = bloom;
     if (bloom) {
@@ -191,35 +197,35 @@ class VrLook {
       s.bloomScatter = 0.72;
     }
 
-    final safeVignette =
-        (vignetteIntensity.isFinite && vignetteIntensity > 0.0)
-            ? vignetteIntensity.clamp(0.0, 1.0)
-            : 0.0;
+    final safeVignette = (vignetteIntensity.isFinite && vignetteIntensity > 0.0)
+        ? vignetteIntensity.clamp(0.0, 1.0)
+        : 0.0;
     final vignette = safeVignette > 0.0;
     s.vignetteEnabled = vignette;
     if (vignette) s.vignetteIntensity = safeVignette;
 
-    final validFogColor =
-        fogColor != null &&
-        fogColor!.x.isFinite &&
-        fogColor!.y.isFinite &&
-        fogColor!.z.isFinite;
-    final fog =
-        validFogColor &&
-        fogVisibilityMeters.isFinite &&
-        fogVisibilityMeters > 0.0;
-    s.fogEnabled = fog;
-    if (fog) {
-      s.fogMode = FogMode.exponential;
-      s.fogColor = fogColor!;
-      s.fogDensity = Fog.visibilityDensity(fogVisibilityMeters);
-      s.fogSkyColorInfluence = 0.28;
-      s.fogSunInScatter = 0.22;
-    } else {
-      s.fogSkyColorInfluence = 0.0;
-      s.fogSunInScatter = 0.0;
+    if (!inheritFog) {
+      final validFogColor =
+          fogColor != null &&
+          fogColor!.x.isFinite &&
+          fogColor!.y.isFinite &&
+          fogColor!.z.isFinite;
+      final fog =
+          validFogColor &&
+          fogVisibilityMeters.isFinite &&
+          fogVisibilityMeters > 0.0;
+      s.fogEnabled = fog;
+      if (fog) {
+        s.fogMode = FogMode.exponential;
+        s.fogColor = fogColor!;
+        s.fogDensity = Fog.visibilityDensity(fogVisibilityMeters);
+        s.fogSkyColorInfluence = 0.28;
+        s.fogSunInScatter = 0.22;
+      } else {
+        s.fogSkyColorInfluence = 0.0;
+        s.fogSunInScatter = 0.0;
+      }
     }
-
     final ao =
         ambientOcclusion && preset.tier.index >= VrQualityTier.high.index;
     s.ambientOcclusionEnabled = ao;
@@ -260,6 +266,7 @@ class VrLook {
           other.bloomIntensity == bloomIntensity &&
           other.bloomThreshold == bloomThreshold &&
           other.vignetteIntensity == vignetteIntensity &&
+          other.inheritFog == inheritFog &&
           other.fogColor == fogColor &&
           other.fogVisibilityMeters == fogVisibilityMeters &&
           other.ambientOcclusion == ambientOcclusion &&
@@ -276,6 +283,7 @@ class VrLook {
     bloomIntensity,
     bloomThreshold,
     vignetteIntensity,
+    inheritFog,
     fogColor,
     fogVisibilityMeters,
     ambientOcclusion,

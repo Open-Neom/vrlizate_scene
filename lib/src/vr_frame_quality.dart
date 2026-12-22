@@ -168,11 +168,22 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
     required this.policy,
     required this.onPressure,
     Future<int?> Function()? readThermalStatus,
+    Future<double?> Function()? readThermalHeadroom,
+    void Function(int targetBudgetUs)? onPerformanceHintTarget,
+    void Function(int actualWorkUs)? onPerformanceHintWork,
     this.onRecovery,
     WidgetsBinding? binding,
     int Function()? clockMicroseconds,
   }) : _binding = binding ?? WidgetsBinding.instance,
+       // ignore: prefer_initializing_formals
        _readThermalStatus = readThermalStatus,
+       // ignore: prefer_initializing_formals
+       _readThermalHeadroom = readThermalHeadroom,
+       // ignore: prefer_initializing_formals
+       _onPerformanceHintTarget = onPerformanceHintTarget,
+       // ignore: prefer_initializing_formals
+       _onPerformanceHintWork = onPerformanceHintWork,
+       // ignore: prefer_initializing_formals
        _clockMicroseconds = clockMicroseconds {
     _binding.addObserver(this);
   }
@@ -191,9 +202,20 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
   static const _thermalPollInterval = 10 * Duration.microsecondsPerSecond;
   static const _coolReadingMaxGap = 15 * Duration.microsecondsPerSecond;
   static const _coolPeriod = 30 * Duration.microsecondsPerSecond;
+  // ADPF predictive headroom allows faster, accurate recovery (15 s) when
+  // `thermalHeadroom <= 0.78`, avoiding getting trapped at `low` on flagships
+  // reporting benign `THERMAL_STATUS_LIGHT` (status 1).
+  static const _adpfCoolPeriod = 15 * Duration.microsecondsPerSecond;
+  static const _adpfRecoveryHeadroomMax = 0.78;
+  static const _adpfPressureHeadroomMin = 0.95;
   static const _frameTimingMaxAge = 3 * Duration.microsecondsPerSecond;
 
   Future<int?> Function()? _readThermalStatus;
+  Future<double?> Function()? _readThermalHeadroom;
+  void Function(int targetBudgetUs)? _onPerformanceHintTarget;
+  void Function(int actualWorkUs)? _onPerformanceHintWork;
+  int? _lastHintTargetUs;
+  int _lastHintReportUs = 0;
   Timer? _thermalPollTimer;
   bool _thermalPollInFlight = false;
   int _thermalGeneration = 0;
@@ -220,6 +242,41 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
     _scheduleThermalPoll();
   }
 
+  /// Changes the source of Android ADPF predictive thermal headroom (`0.0..1.0+`).
+  /// When provided, `<= 0.78` unlocks recovery even under benign `LIGHT`
+  /// thermal status (`1`) and `>= 0.95` steps down proactively before OS throttling.
+  void setThermalHeadroomReader(Future<double?> Function()? reader) {
+    if (_disposed || _readThermalHeadroom == reader) return;
+    _readThermalHeadroom = reader;
+    resetThermalEvidence();
+    _cancelThermalPollTimer();
+    _scheduleThermalPoll();
+  }
+
+  /// Connects optional Android ADPF `PerformanceHintManager` callbacks.
+  void setPerformanceHintCallbacks({
+    void Function(int targetBudgetUs)? onTarget,
+    void Function(int actualWorkUs)? onWork,
+  }) {
+    if (_disposed) return;
+    _onPerformanceHintTarget = onTarget;
+    _onPerformanceHintWork = onWork;
+    _lastHintTargetUs = null;
+    if (_listening) _syncPerformanceHintTarget();
+  }
+
+  void _syncPerformanceHintTarget() {
+    final cb = _onPerformanceHintTarget;
+    if (cb == null) return;
+    final desired = _listening ? policy.frameBudgetMicroseconds.round() : 0;
+    if (_lastHintTargetUs == desired) return;
+    _lastHintTargetUs = desired;
+    cb(desired);
+  }
+
+  bool get _hasThermalReader =>
+      _readThermalStatus != null || _readThermalHeadroom != null;
+
   /// Clears recovery evidence for a scene, quality, or refresh-rate change.
   /// An outstanding result becomes obsolete, but retains its polling slot
   /// until completion and still counts toward the minimum poll interval.
@@ -229,7 +286,7 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
     _lastCoolReading = null;
     _lastFrameTiming = null;
     _recoveryFramesStart =
-        _listening && _readThermalStatus != null && onRecovery != null
+        _listening && _hasThermalReader && onRecovery != null
         ? _nowMicroseconds()
         : null;
     _healthyFrames = 0;
@@ -269,9 +326,11 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
     resetThermalEvidence();
     if (listen) {
       _binding.addTimingsCallback(_callback);
+      _syncPerformanceHintTarget();
       _scheduleThermalPoll();
     } else {
       _binding.removeTimingsCallback(_callback);
+      _syncPerformanceHintTarget();
       _cancelThermalPollTimer();
     }
   }
@@ -284,7 +343,7 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
   void _scheduleThermalPoll() {
     if (!_listening ||
         _disposed ||
-        _readThermalStatus == null ||
+        !_hasThermalReader ||
         _thermalPollInFlight ||
         _thermalPollTimer != null) {
       return;
@@ -301,8 +360,12 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
 
   Future<void> _pollThermalStatus() async {
     _thermalPollTimer = null;
-    final reader = _readThermalStatus;
-    if (!_listening || _disposed || reader == null || _thermalPollInFlight)
+    final statusReader = _readThermalStatus;
+    final headroomReader = _readThermalHeadroom;
+    if (!_listening ||
+        _disposed ||
+        (statusReader == null && headroomReader == null) ||
+        _thermalPollInFlight)
       return;
     final generation = _thermalGeneration;
     final startedAt = _nowMicroseconds();
@@ -310,33 +373,57 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
     _thermalPollInFlight = true;
     try {
       int? status;
-      try {
-        status = await reader();
-      } catch (_) {
-        // A failing or unavailable platform source supplies no cool evidence.
+      double? headroom;
+      if (statusReader != null) {
+        try {
+          status = await statusReader();
+        } catch (_) {
+          // A failing or unavailable platform source supplies no cool evidence.
+        }
+      }
+      if (headroomReader != null) {
+        try {
+          headroom = await headroomReader();
+        } catch (_) {}
       }
       if (!_listening || _disposed || generation != _thermalGeneration) return;
       final now = _nowMicroseconds();
-      if (now - startedAt > _thermalPollInterval ||
-          (status != null && (status < 0 || status > 6))) {
+      if (now - startedAt > _thermalPollInterval) {
         status = null;
+        headroom = null;
+      } else {
+        if (status != null && (status < 0 || status > 6)) status = null;
+        if (headroom != null && (!headroom.isFinite || headroom < 0.0)) {
+          headroom = null;
+        }
       }
-      _applyThermalStatus(status, now);
+      _applyThermalStatus(status, now, headroom: headroom);
     } finally {
       _thermalPollInFlight = false;
       _scheduleThermalPoll();
     }
   }
 
-  void _applyThermalStatus(int? status, int now) {
-    if (status != 0) {
+  void _applyThermalStatus(int? status, int now, {double? headroom}) {
+    final severeStatus = status != null && status >= 3;
+    final criticalHeadroom =
+        headroom != null && headroom >= _adpfPressureHeadroomMin;
+    if (severeStatus || criticalHeadroom) {
       _coolSince = null;
       _lastCoolReading = null;
-      if (status != null && status >= 3) {
-        resetThermalEvidence();
-        policy.reset();
-        onPressure();
-      }
+      resetThermalEvidence();
+      policy.reset();
+      onPressure();
+      return;
+    }
+    final adpfCool =
+        headroom != null &&
+        headroom <= _adpfRecoveryHeadroomMax &&
+        (status == null || status <= 1);
+    final statusCool = headroom == null && status == 0;
+    if (!adpfCool && !statusCool) {
+      _coolSince = null;
+      _lastCoolReading = null;
       return;
     }
     final recover = onRecovery;
@@ -346,8 +433,9 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
       _coolSince = now;
     }
     _lastCoolReading = now;
+    final requiredCoolPeriod = adpfCool ? _adpfCoolPeriod : _coolPeriod;
     final lastFrame = _lastFrameTiming;
-    if (now - _coolSince! >= _coolPeriod &&
+    if (now - _coolSince! >= requiredCoolPeriod &&
         lastFrame != null &&
         now - lastFrame <= _frameTimingMaxAge &&
         _healthyFrames >= policy.windowFrames) {
@@ -370,9 +458,13 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
     final recoveryBudget = trackRecovery
         ? policy.frameBudgetMicroseconds * .7
         : 0.0;
+    final hintWorkCb = _onPerformanceHintWork;
+    int maxStageWorkUs = 0;
     for (final timing in timings) {
       final build = timing.buildDuration.inMicroseconds;
       final raster = timing.rasterDuration.inMicroseconds;
+      final stageMax = build > raster ? build : raster;
+      if (stageMax > maxStageWorkUs) maxStageWorkUs = stageMax;
       if (recoveryStart != null) {
         _recordRecoveryFrame(
           timing,
@@ -389,6 +481,16 @@ class VrFrameQualityMonitor with WidgetsBindingObserver {
         // A batch describes the previous quality. Never take multiple steps
         // from that batch before a newly rendered tier can be measured.
         return;
+      }
+    }
+    // Report peak UI/raster stage work to Android ADPF PerformanceHintManager
+    // at most every ~250 ms so the OS scheduler pins big cores without channel spam.
+    if (hintWorkCb != null && maxStageWorkUs > 0) {
+      final reportNow = _nowMicroseconds();
+      if (reportNow - _lastHintReportUs >= 250000) {
+        _lastHintReportUs = reportNow;
+        _syncPerformanceHintTarget();
+        hintWorkCb(maxStageWorkUs);
       }
     }
   }

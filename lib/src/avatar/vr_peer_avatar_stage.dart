@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_scene/scene.dart' as fs;
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart';
@@ -49,6 +50,10 @@ class VrPeerAvatarSnapshot {
   final int? sequence;
   final double timestampSeconds;
 }
+
+/// Local wardrobe and silhouette for an NPC. The original network snapshot
+/// remains authoritative for identity, height and motion.
+typedef VrPeerAvatarLook = ({VrAvatarAppearance appearance, bool blockBody});
 
 /// Shared, zero-GC instanced crowd & multiplayer peer avatar stage.
 ///
@@ -138,6 +143,40 @@ class VrPeerAvatarStage {
 
   /// Total GPU render batches across all peers (`<= 3`, regardless of crowd size).
   int get batchCount => _shapeBatches.length;
+
+  /// The local visual override, if any. Never included in network snapshots.
+  VrPeerAvatarLook? localLookFor(String peerId) => _peers[peerId]?.localLook;
+
+  /// Restyles one local avatar without resetting gaze, stride, interpolation
+  /// or packet ordering. A group of edits causes one slot upload next tick.
+  void setLocalLook(String peerId, VrPeerAvatarLook? look) {
+    final peer = _peers[peerId];
+    if (_disposed || peer == null || peer.localLook == look) return;
+    peer.updateAppearance(peer.appearance, look);
+    _slotsDirty = true;
+  }
+
+  /// Commit a group of visual edits before the next paint, even when a
+  /// settings panel pauses the simulation. Keep animated limbs in pose.
+  void commitLocalLooks() {
+    if (!_gpuMounted || !_slotsDirty || _disposed) return;
+    for (final peer in _peerList) {
+      if (peer.poseDirty && peer.wasArticulated) {
+        _evaluateLocalLimbs(peer, _clock + peer.phaseOffset);
+      }
+    }
+    _rebuildInstanceSlots();
+  }
+
+  @visibleForTesting
+  ({VrAvatarShape shape, vm.Vector4 color})? debugPart(String peerId, String id) {
+    final peer = _peers[peerId];
+    if (peer == null) return null;
+    for (final slot in peer.slots) {
+      if (slot.part.id == id) return (shape: slot.shape, color: slot.color.clone());
+    }
+    return null;
+  }
 
   /// Returns the current smoothly interpolated world position of [peerId].
   vm.Vector3? interpolatedPosition(String peerId) {
@@ -230,7 +269,10 @@ class VrPeerAvatarStage {
   ///
   /// Returns `true` if accepted, or `false` if rejected (capacity full or stale
   /// sequence number).
-  bool upsertPeer(VrPeerAvatarSnapshot snapshot) {
+  bool upsertPeer(
+    VrPeerAvatarSnapshot snapshot, {
+    VrPeerAvatarLook? localLook,
+  }) {
     if (_disposed) return false;
     final existing = _peers[snapshot.peerId];
     if (existing != null) {
@@ -240,9 +282,10 @@ class VrPeerAvatarStage {
         return false;
       }
       existing.lastSequence = snapshot.sequence ?? existing.lastSequence;
-      final appearanceChanged = existing.appearance != snapshot.appearance;
+      final appearanceChanged = existing.appearance != snapshot.appearance ||
+          existing.localLook != localLook;
       if (appearanceChanged) {
-        existing.updateAppearance(snapshot.appearance);
+        existing.updateAppearance(snapshot.appearance, localLook);
         _slotsDirty = true;
       }
       final teleported =
@@ -271,6 +314,7 @@ class VrPeerAvatarStage {
     final record = _PeerRecord(
       peerId: snapshot.peerId,
       appearance: snapshot.appearance,
+      localLook: localLook,
       detail: meshDetail,
       x: snapshot.x,
       y: snapshot.y,
@@ -527,7 +571,7 @@ class VrPeerAvatarStage {
       final p = _peerList[i];
       if (!p.needsGpuWrite) continue;
       for (var s = 0; s < p.slots.length; s++) {
-        _shapeBatches[p.slots[s].part.shape]?.dirtyThisFrame = true;
+        _shapeBatches[p.slots[s].shape]?.dirtyThisFrame = true;
       }
     }
 
@@ -542,7 +586,7 @@ class VrPeerAvatarStage {
           if (!p.currentlyVisible) {
             for (var s = 0; s < p.slots.length; s++) {
               final slot = p.slots[s];
-              if (slot.part.shape == shape) {
+              if (slot.shape == shape) {
                 transforms[slot.instanceIndex].setFrom(_hiddenMatrix);
               }
             }
@@ -551,7 +595,7 @@ class VrPeerAvatarStage {
           _setRootMatrix(_rootScratch, p.renderX, p.renderY, p.renderZ, p.renderYaw);
           for (var s = 0; s < p.slots.length; s++) {
             final slot = p.slots[s];
-            if (slot.part.shape != shape) continue;
+            if (slot.shape != shape) continue;
             final out = transforms[slot.instanceIndex];
             out.setFrom(_rootScratch);
             out.multiply(slot.localMatrix);
@@ -778,7 +822,7 @@ class VrPeerAvatarStage {
       _setRootMatrix(_rootScratch, p.renderX, p.renderY, p.renderZ, p.renderYaw);
       for (var s = 0; s < p.slots.length; s++) {
         final slot = p.slots[s];
-        final batch = _shapeBatches[slot.part.shape]!;
+        final batch = _shapeBatches[slot.shape]!;
         _deltaScratch.setFrom(_rootScratch);
         _deltaScratch.multiply(slot.localMatrix);
         slot.instanceIndex = batch.mesh.addInstance(
@@ -857,8 +901,18 @@ final class _PartSlot {
   _PartSlot({
     required this.part,
     required this.color,
-  }) : localMatrix = part.transform.clone();
+    required bool blockBody,
+  }) : localMatrix = part.transform.clone(),
+       shape = blockBody && _structural(part.id) ? VrAvatarShape.softBox : part.shape;
 
+  // The existing rounded-box batch uses the same unit bounds and vertex
+  // budget. Leave facial features, hair and accessories on their own meshes.
+  static bool _structural(String id) =>
+      const {'torso', 'waist', 'pelvis', 'core'}.contains(id) ||
+      id.endsWith('_arm') || id.endsWith('_forearm') || id.endsWith('_leg') ||
+      id.endsWith('_calf') || id.endsWith('_foot');
+
+  final VrAvatarShape shape;
   final VrAvatarPart part;
   final vm.Vector4 color;
   final vm.Matrix4 localMatrix;
@@ -868,7 +922,8 @@ final class _PartSlot {
 final class _PeerRecord {
   _PeerRecord({
     required this.peerId,
-    required VrAvatarAppearance appearance,
+    required this._appearance,
+    required this.localLook,
     required this.detail,
     required double x,
     required double y,
@@ -880,8 +935,7 @@ final class _PeerRecord {
     vm.Vector3? lookAtTarget,
     required this.lastSequence,
     required this.phaseOffset,
-  }) : _appearance = appearance,
-       targetX = x,
+  }) : targetX = x,
        targetY = y,
        targetZ = z,
        targetYaw = yaw,
@@ -898,6 +952,7 @@ final class _PeerRecord {
   final VrAvatarDetail detail;
   final double phaseOffset;
   VrAvatarAppearance _appearance;
+  VrPeerAvatarLook? localLook;
   final List<_PartSlot> slots = [];
 
   double targetX;
@@ -951,8 +1006,10 @@ final class _PeerRecord {
 
   VrAvatarAppearance get appearance => _appearance;
 
-  void updateAppearance(VrAvatarAppearance next) {
+  void updateAppearance(VrAvatarAppearance next, VrPeerAvatarLook? look) {
     _appearance = next;
+    localLook = look;
+    poseDirty = true;
     _rebuildPlan();
   }
 
@@ -964,8 +1021,12 @@ final class _PeerRecord {
 
   void _rebuildPlan() {
     slots.clear();
-    final plan = VrAvatarPlan.build(_appearance);
-    final palette = _surfaceColorsFor(_appearance);
+    final look = localLook;
+    final visual = look?.appearance ?? _appearance;
+    final plan = VrAvatarPlan.build(visual);
+    final palette = _surfaceColorsFor(visual);
+    // Keep the authored seed: recolouring clothing must not change the
+    // procedural skin, hair, shoe or trouser choices of this visitor.
     final isHuman = _appearance.species == VrAvatarSpecies.human;
     final seed = _stableSeed(peerId, _appearance.bodyColorArgb);
     final skin = isHuman
@@ -999,7 +1060,11 @@ final class _PeerRecord {
               shoes: shoes!,
             )
           : palette[part.surface]!;
-      slots.add(_PartSlot(part: part, color: color));
+      slots.add(_PartSlot(
+        part: part,
+        color: color,
+        blockBody: look?.blockBody ?? false,
+      ));
     }
   }
 

@@ -7,18 +7,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
 
-fs.Animation _animation(String name, double x) => fs.Animation(
-  name: name,
-  channels: [
-    AnimationChannel(
-      bindTarget: BindKey(nodeName: 'joint'),
-      resolver: PropertyResolver.makeTranslationTimeline(
-        [0, 1],
-        [vm.Vector3(x, 0, 0), vm.Vector3(x, 0, 0)],
-      ),
-    ),
-  ],
-);
+fs.Animation _animation(String name, double x, {String target = 'joint'}) =>
+    fs.Animation(
+      name: name,
+      channels: [
+        AnimationChannel(
+          bindTarget: BindKey(nodeName: target),
+          resolver: PropertyResolver.makeTranslationTimeline(
+            [0, 1],
+            [vm.Vector3(x, 0, 0), vm.Vector3(x, 0, 0)],
+          ),
+        ),
+      ],
+    );
 
 fs.Node _actor({List<String> names = const ['Idle', 'Walking', 'Wave']}) {
   final actor = fs.Node(name: 'actor')..add(fs.Node(name: 'joint'));
@@ -32,6 +33,65 @@ double _pose(fs.Node actor) =>
     actor.getChildByName('joint')!.localTransform.getTranslation().x;
 
 void main() {
+  test('unconfigured imports keep the authored clip player', () {
+    final model = _actor();
+    final playback = VrModelPlayback(model);
+    addTearDown(playback.dispose);
+    expect(playback.root, same(model));
+    expect(playback.actor, isNull);
+  });
+
+  test('portable GLB separates one actor from ambient channels', () {
+    final model = _actor()
+      ..add(fs.Node(name: 'fan'))
+      ..addParsedAnimation(_animation('Running', 50))
+      ..addParsedAnimation(_animation('Wind', 42, target: 'fan'));
+    final player = VrModelPlayback(model, action: VrActorAction.idle);
+    addTearDown(player.dispose);
+    player.root.scenePrePass(.1);
+    expect(_pose(model), closeTo(0, 1e-6));
+    player.actor!.play(VrActorAction.walk);
+    player.beforeTick(.125);
+    player.root.scenePrePass(.125);
+    expect(_pose(model), closeTo(5, 1e-6));
+    expect(player.actor!.playbackTime, closeTo(.125, 1e-6));
+    expect(model.getChildByName('fan')!.position.x, closeTo(42, 1e-6));
+    player.actor!.play(VrActorAction.wave);
+    player.beforeTick(.25);
+    player.root.scenePrePass(1);
+    player.beforeTick(.25);
+    player.root.scenePrePass(.25);
+    expect(player.actor!.action, VrActorAction.idle);
+    expect(_pose(model), closeTo(0, 1e-6));
+  });
+
+  test(
+    'ambient GLBs retain legacy playback even with partial or unrelated names',
+    () {
+      final scene = _actor(names: ['Idle', 'Walking'])
+        ..add(fs.Node(name: 'ocean'))
+        ..addParsedAnimation(_animation('Wave', 60, target: 'ocean'));
+      final player = VrModelPlayback(scene, action: VrActorAction.idle);
+      addTearDown(player.dispose);
+      expect(player.actor, isNull);
+      expect(player.root, same(scene));
+      scene.scenePrePass(.2);
+      expect(scene.getChildByName('ocean')!.position.x, greaterThan(0));
+      expect(_pose(scene), greaterThan(0));
+      final partial = VrModelPlayback(
+        _actor(names: ['Idle', 'Wave']),
+        action: VrActorAction.idle,
+      );
+      expect(partial.actor, isNull);
+      partial.dispose();
+      final duplicate = VrModelPlayback(
+        _actor(names: ['Idle', 'Idle', 'Wave', 'Walking']),
+      );
+      expect(duplicate.actor, isNull);
+      duplicate.dispose();
+    },
+  );
+
   test('named mappings bind real clips and require all three actions', () {
     final actor = _actor(names: ['Rest', 'Move', 'Greet']);
     expect(() => VrActorAnimation(actor: actor), throwsArgumentError);
