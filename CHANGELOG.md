@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (flutter_scene 0.25.1 & SOTA P0) - 2026-12-22
+
+- **Upgrade to `flutter_scene ^0.25.1` (`scene3d 0.25.0`, `scene_core 0.25.0`) & native right-handed coordinates (`+X` right, `+Y` up, `-Z` forward):**
+  - Update `StereoHeadRig.screenRight`, world-panel optics/UVs (`VrWorldPanelHost`, `VrWorldPanelSurface`), `VrSceneInputController`, ARCore/VIO `VrSpatialTracking` (removing artificial Z/X reflection matrices), `SimulatedHandVisuals`, `VrControllerFeedbackVisuals`, `VrSpatialPhotoMeshBuilder`, and `VrRetainedSceneAdapter` quads to right-handed coordinates, removing legacy `scaleByVector3(-1, 1, 1)` mirror hacks.
+  - Add static `@RecordUse()`-compatible PBR definitions in `VrPbrDefinitions` (`lib/src/vr_pbr_definitions.dart`) and wire them across `VrNaturalBiome`, `VrArchitectureGeometry`, `VrWaterSurface`, `VrSceneMaterialCache`, `SimulatedHandVisuals`, `VrAvatarNode`, and `VrPeerAvatarStage`.
+  - Migrate engine 2D value types (`Size2D`, `Rect2D`, `Vector2`, `SamplingQuality`), call `FlutterScene.ensureInitialized()` in `VrGpuResourceGate` and test helpers, and keep `LatheGeometry` disambiguated.
+- **Single-pass fused stereo post-process (`vr_stereo_composite.frag` + `VrStereoCompositePostProcess`):**
+  - Fuse SGSR1 spatial upscaling, Brown-Conrady lens warp, and chromatic aberration into one GPU pass inside `StereoSceneView`, eliminating a full-screen DRAM intermediate render target and double resampling blur.
+- **ADPF thermal headroom governor & GPU shadows/foliage:**
+  - Upgrade `VrFrameQualityMonitor` to consume Android ADPF `getThermalHeadroom(10)` and `PerformanceHintManager` signals, stepping down proactively at `headroom >= 0.95` and recovering in `15 s` at `headroom <= 0.78` even under `THERMAL_STATUS_LIGHT` (`1`).
+  - Add `shadowStatic` support to `VrSceneMeshBatch`, enable `contactShadows` in `VrDirectionalShadowSettings` on `high`/`ultra` tiers, preserve world fog via `VrLook.inheritFog`, and enable thin *Subsurface Scattering* (`diffuseTransmission`) on procedural foliage in `VrNaturalBiome`.
+
 ## 1.0.0 - 2026-11-25
 
 - Integrate live `vrlizate_mudras` engine into `StereoSceneView` with Single Gesture Owner gating, Dhyana activation, `Padacāra` finger-walk, Chakra-Turn 360° world rotation, Astrolabe HUD, Anjali/Hakini hooks, isotropic `worldLandmarks21` propagation, and 1D/2D/3D multi-view HUD badge.

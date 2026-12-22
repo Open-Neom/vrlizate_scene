@@ -4,16 +4,16 @@
 
 Adaptador estereoscópico de alto rendimiento sobre **Flutter GPU (`flutter_scene`)** para el motor [`vrlizate`](../vrlizate/README.md). Renderiza escenas 3D PBR, glTF/GLB, avatares procedurales, agua Fresnel, sombras y UI espacial en dos ojos a 60–120 Hz con seguimiento 3DoF/6DoF, gestos **vMudras** y control térmico automático.
 
-> Versión actual: **1.0.0**. Consulta [CHANGELOG.md](CHANGELOG.md). Requiere Dart `^3.10.0`, Flutter `>=3.47.0` y backend Impeller / Flutter GPU.
+> Versión actual: **1.0.0** (rama `feature/flutter-scene-0.25.1` lista sobre `flutter_scene ^0.25.1`). Consulta [CHANGELOG.md](CHANGELOG.md). Requiere Dart `^3.14.0`, Flutter `>=3.50.0` (compatible `>=3.47.6`) y backend Impeller / Flutter GPU.
 
 ---
 
 ## ¿Qué resuelve y cuándo usarlo?
 
-- **Vista VR estéreo lista para producción (`StereoSceneView`):** proyección asimétrica *off-axis* (convergencia 1.8 m), IPD configurable, perfiles ópticos de visores smartphone (`VrHeadsetProfile`), mirada (*gaze dwell*), láser de mano/mando y gestos **vMudras** integrados.
-- **PBR GPU, agua Fresnel y Realidad Mixta:** auto-cooking KTX2 `ASTC 4×4` + Toksvig en `RetainedSceneAdapter`, agua animada (`VrAnimatedWaterController`), niebla atmosférica, ajuste a superficies reales y guardián de límites físicos (`VrRoomBoundaryGuardian`).
+- **Vista VR estéreo lista para producción (`StereoSceneView`):** espacio nativo de **mano derecha (`+X` derecha, `+Y` arriba, `-Z` frente)** sobre `flutter_scene ^0.25.1`, proyección asimétrica *off-axis* (convergencia 1.8 m), IPD configurable, compositor estéreo de **1 sola pasada GPU (`VrStereoCompositePostProcess`: SGSR1 + Lens Warp + CA)**, perfiles ópticos (`VrHeadsetProfile`), mirada (*gaze dwell*), láser de mano/mando y gestos **vMudras** integrados.
+- **PBR GPU, vegetación SSS, agua Fresnel y Realidad Mixta:** definiciones PBR estáticas compatibles con `@RecordUse()` (`VrPbrDefinitions`), auto-cooking KTX2 `ASTC 4×4` + Toksvig en `RetainedSceneAdapter`, follaje procedural con *Subsurface Scattering* (`diffuseTransmission`), agua animada (`VrAnimatedWaterController`), niebla atmosférica (`VrLook.inheritFog`), ajuste a superficies reales y guardián físico (`VrRoomBoundaryGuardian`).
 - **Avatares y actores GLB eficientes:** 6 especies procedurales (`VrAvatarNode`) y caché LRU de modelos GLB (`VrGlbTemplateCache`) con mezcla de animaciones (`VrActorAnimation`).
-- **Calidad adaptativa y transiciones de portal:** presets `low` (0.60×), `medium` (1.00×), `high` (MSAA) y `ultra` (1.15× + bloom), recuperación térmica (`VrThermalGovernor`) y transiciones `portalIris` / `smoothFade`.
+- **Calidad adaptativa ADPF y transiciones de portal:** presets `low` (0.60×), `medium` (1.00×), `high` (MSAA + `contactShadows`) y `ultra` (1.15× + bloom), gobernador térmico con **Android ADPF (`getThermalHeadroom` + `PerformanceHintManager`)** y transiciones `portalIris` / `smoothFade`.
 
 ---
 
@@ -104,11 +104,13 @@ final avatar = VrAvatarNode(
 | Componente | Uso recomendado |
 | --- | --- |
 | `PbrTextureLibrary` & `PbrWorldTextures` | Reutiliza mapas PBR y recetas compartidas entre Scene, `.vrlw` y `.vrlz` ([docs/pbr_world_textures.md](docs/pbr_world_textures.md)). |
-| `VrSceneMeshBatch` | Instancia una geometría repetida con un único material para ahorrar *draw calls*. |
+| `VrPbrDefinitions` | Definiciones estáticas `FmatMaterial.define(...)` compatibles con `@RecordUse()` (`clearcoat`, `sheen`, `foliage`, `lightmap`, `specularMap`, `transmission`) sin compilaciones mid-frame. |
+| `VrStereoCompositePostProcess` | Compositor estéreo fusionado en 1 sola pasada GPU (`shaders/vr_stereo_composite.frag`: SGSR1 + Lens Warp + CA) que ahorra un render target DRAM y elimina el doble remuestreo. |
+| `VrSceneMeshBatch` | Instancia una geometría repetida con un único material (`shadowStatic: true` opcional) para ahorrar *draw calls* y re-renderizado de sombras. |
 | `VrSceneRegion` & `VrDistanceBand` | Histéresis por distancia para alternar detalle cercano, proxy lejano o desmontado. |
 | `VrHeadsetProfile` | Presets ópticos calibrados (`googleCardboardV2`, `boboVrZ6`, `vrBox2`) para IPD, FOV y distorsión. |
 | `VrFixedFoveation` | Foveación fija opcional (~72 % de píxeles a 0.6/0.6); medir FPS antes de activar por escena. |
-| `VrDirectionalShadowSettings` & `VrContactShadowSpec` | Sombras direccionales globales o huellas de contacto ligeras bajo avatares y props. |
+| `VrDirectionalShadowSettings` & `VrContactShadowSpec` | Sombras direccionales con caché `shadowStatic`, `contactShadows` en pantalla o huellas de contacto ligeras bajo avatares y props. |
 
 Consulta también [docs/adaptive_thermal_quality.md](docs/adaptive_thermal_quality.md) para el control térmico y recuperación de calidad.
 
