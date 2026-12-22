@@ -28,7 +28,7 @@ enum VrSgsrMode {
 }
 
 /// Horizontal turning style supported across 1D handheld, 2D Joystick, and 3D
-/// Faro sessions (matching Meta Quest / VRChat / Steam Deck comfort norms).
+/// Dock sessions (matching Meta Quest / VRChat / Steam Deck comfort norms).
 enum VrTurnMode {
   smooth('Suave', 0),
   snap30('Snap 30°', 30),

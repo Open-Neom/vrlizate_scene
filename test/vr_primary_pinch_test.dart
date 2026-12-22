@@ -85,7 +85,7 @@ void main() {
         VrPinchGestureKind.holdCommit,
       ]);
     });
-    test('${side.name} Faro needs a relaxed index for menus only', () {
+    test('${side.name} Dock needs a relaxed index for menus only', () {
       final detector = VrPinchTapAndTypeDetector();
       final events = <VrPinchGestureKind>[];
       void capture(int frame, {bool? extended, bool open = false}) {
@@ -262,9 +262,9 @@ void main() {
       points[5] = vm.Vector3(.08 * sign, .02, 0);
       points[6] = vm.Vector3(.11 * sign, .02, 0);
       points[8] = vm.Vector3(.17 * sign, .02, 0);
-      VrTrackedHandSample fused({bool? faroIndex}) => VrTrackedHandSample(
+      VrTrackedHandSample fused({bool? dockIndex}) => VrTrackedHandSample(
         confidence: .94,
-        indexExtended: faroIndex,
+        indexExtended: dockIndex,
         requireIndexEvidence: true,
         headRelativeMeters: vm.Vector3(0, 0, -.4),
         posture: VrHandPosture.pinch,
@@ -273,11 +273,11 @@ void main() {
       );
       expect(fused().isIndexAiming, isTrue);
       expect(fused().isPrimaryPinching, isTrue);
-      expect(fused(faroIndex: false).canHoldPinch, isFalse);
+      expect(fused(dockIndex: false).canHoldPinch, isFalse);
       points[8] = vm.Vector3(.08 * sign, .01, .02);
       expect(fused().isIndexAiming, isFalse);
       expect(fused().canHoldPinch, isTrue);
-      expect(fused(faroIndex: true).canHoldPinch, isFalse);
+      expect(fused(dockIndex: true).canHoldPinch, isFalse);
       points[8] = points[6];
       expect(fused().canHoldPinch, isFalse);
       points[8] = points[0];

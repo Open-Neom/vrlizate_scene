@@ -14,7 +14,7 @@ import 'vr_spatial_tracking.dart';
 ///
 /// Supports both decorative idle animation (for demos with `enableHandTracking`
 /// on) and real-time measured 3D poses supplied through [VrSceneHandPoseBridge]
-/// (e.g. from VRlizate Desktop Estación Faro, Visor Ultra-Wide camera, or
+/// (e.g. from VRlizate Desktop Dock Station, Visor Ultra-Wide camera, or
 /// Joystick camera). When [colorByDepth] is enabled (SDK default), each hand's
 /// joints and palm dynamically shift color according to real metric distance
 /// (`meters`) from the viewer across all `.vrlz` and `.vrlw` experiences.
@@ -186,7 +186,7 @@ class SimulatedHandVisuals {
       final sample = side == 0 ? trackedHands?.right : trackedHands?.left;
       final isTracked = sample != null && sample.isTracked;
 
-      // The contour pass owns camera hands. A coarse position-only Faro
+      // The contour pass owns camera hands. A coarse position-only Dock
       // sample still needs its spatial proxy, but never an invented partner.
       if ((!isTracked && (hideWhenUntracked || handOverlayActive)) ||
           (handOverlayActive && isTracked && sample.has21Landmarks)) {

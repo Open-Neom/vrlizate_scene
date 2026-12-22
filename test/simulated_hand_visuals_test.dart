@@ -82,7 +82,7 @@ void main() {
     hands.dispose();
   });
 
-  test('camera contours replace the blocks and preserve position-only Faro poses', () {
+  test('camera contours replace the blocks and preserve position-only Dock poses', () {
     final root = Node();
     final rig = SimulatedHandVisuals(
       root,
@@ -96,7 +96,7 @@ void main() {
       confidence: .95,
       landmarks21Normalized: List.generate(21, (i) => vm.Vector3(.2, .3 + .01 * i, 0)),
     );
-    final faro = VrTrackedHandSample(
+    final dock = VrTrackedHandSample(
       headRelativeMeters: vm.Vector3(-.2, 0, -.55),
       confidence: .95,
     );
@@ -106,7 +106,7 @@ void main() {
       trackedHands: VrTrackedHandsSnapshot(timestampMicros: 100000, right: camera));
     expect(root.children.where((node) => node.visible), isEmpty);
     rig.update(center, rotation, .2, handOverlayActive: true,
-      trackedHands: VrTrackedHandsSnapshot(timestampMicros: 200000, right: camera, left: faro));
+      trackedHands: VrTrackedHandsSnapshot(timestampMicros: 200000, right: camera, left: dock));
     expect(root.children.take(7).any((node) => node.visible), isFalse);
     expect(root.children.skip(7).every((node) => node.visible), isTrue);
     rig.update(center, rotation, .3, handOverlayActive: true);
@@ -116,7 +116,7 @@ void main() {
     rig.dispose();
   });
 
-  test('hideWhenUntracked stays invisible in .vrlz until live Faro hand poses arrive', () {
+  test('hideWhenUntracked stays invisible in .vrlz until live Dock hand poses arrive', () {
     final root = Node();
     final hands = SimulatedHandVisuals(
       root,

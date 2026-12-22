@@ -274,7 +274,7 @@ class VrTrackedHandSample {
   final List<vm.Vector3>? worldLandmarks21;
 
   /// Optional compact edge-computed vMudra observations contributed by remote
-  /// camera nodes (`C3` Joystick upward palmar camera and/or `C_PC` Desktop Faro)
+  /// camera nodes (`C3` Joystick upward palmar camera and/or `C_PC` Dock Station)
   /// for 2D / 3D multi-view per-digit fusion inside `vrlizate_mudras`.
   final List<VrCompactMudraSample> multiViewMudraObservations;
 
@@ -332,7 +332,7 @@ class VrTrackedHandSample {
     if (!scale.isFinite || scale < .025) return indexExtended;
     if (VrHandGestureSnapshot.fingerExtendedAt(points, 5, scale)) return true;
     if (!requireIndexEvidence || indexExtended == false) return false;
-    // Missing or degenerate joints cannot corroborate the Faro observation.
+    // Missing or degenerate joints cannot corroborate the Dock observation.
     final proximal = points[5].distanceToSquared(points[6]);
     final distal = points[6].distanceToSquared(points[8]);
     if (!proximal.isFinite || proximal <= 0 || !distal.isFinite || distal <= 0 ||
@@ -405,13 +405,13 @@ class VrTrackedHandSample {
 }
 
 /// Pair of 3D hands supplied by an external sensor node (such as VRlizate
-/// Desktop Estación Faro) or local hand-tracking camera pipeline.
+/// Desktop Dock Station) or local hand-tracking camera pipeline.
 class VrTrackedHandsSnapshot {
   const VrTrackedHandsSnapshot({
     this.left,
     this.right,
     required this.timestampMicros,
-    this.sourceLabel = 'Estación Faro Desktop',
+    this.sourceLabel = 'Dock Station Desktop',
     this.airPaintActive = false,
   });
 
