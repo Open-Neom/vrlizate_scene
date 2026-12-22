@@ -1,7 +1,7 @@
 import 'package:flutter_scene/scene.dart' as fs;
 // Build real CPU animation channels; no geometry, textures or GPU setup.
-// ignore: implementation_imports
-import 'package:flutter_scene/src/animation.dart'
+// ignore: depend_on_referenced_packages, implementation_imports
+import 'package:scene3d/src/animation.dart'
     show AnimationChannel, BindKey, PropertyResolver;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;

@@ -456,9 +456,9 @@ void main() {
       );
       expect(resources.surfaces.first.worldHeight, greaterThan(0));
       final quad = resources.surfaces.first.geometry;
-      // world -X is screen right; that vertex must sample the image's right.
+      // world +X is screen right; vertex[0] (-hw) samples u=0 (left), vertex[1] (+hw) samples u=1 (right).
       expect(quad.vertices[0].x, lessThan(quad.vertices[1].x));
-      expect(quad.uvs[0].x, greaterThan(quad.uvs[1].x));
+      expect(quad.uvs[0].x, lessThan(quad.uvs[1].x));
       expect(quad.vertices[2].y, greaterThan(quad.vertices[1].y));
       expect(quad.uvs[2].y, lessThan(quad.uvs[1].y));
       adapter.dispose();

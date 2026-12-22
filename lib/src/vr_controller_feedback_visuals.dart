@@ -92,7 +92,7 @@ class VrControllerFeedbackVisuals {
     final dark = _material(const Color(0xFF273C52));
     final cyan = _material(const Color(0xFF00D7EF));
     final orange = _material(const Color(0xFFFF9700));
-    for (final x in [.225, -.225]) {
+    for (final x in [-.225, .225]) {
       part(
         'stick_base',
         vm.Vector3(.17, .17, .023),
@@ -106,7 +106,7 @@ class VrControllerFeedbackVisuals {
     _moveStick = part(
       'move_stick',
       vm.Vector3(.082, .082, .042),
-      .225,
+      -.225,
       -.012,
       .065,
       cyan,
@@ -115,7 +115,7 @@ class VrControllerFeedbackVisuals {
     _lookStick = part(
       'look_stick',
       vm.Vector3(.082, .082, .042),
-      -.225,
+      .225,
       -.012,
       .065,
       orange,
@@ -140,7 +140,7 @@ class VrControllerFeedbackVisuals {
     _throttle = part(
       'throttle',
       vm.Vector3(.001, .014, .012),
-      -.015,
+      .015,
       -.094,
       .048,
       orange,
@@ -148,7 +148,7 @@ class VrControllerFeedbackVisuals {
     _brake = part(
       'brake',
       vm.Vector3(.001, .014, .012),
-      .015,
+      -.015,
       -.094,
       .048,
       _material(const Color(0xFFF45364)),
@@ -157,7 +157,7 @@ class VrControllerFeedbackVisuals {
     _moveStickPip = part(
       'move_stick_pip',
       vm.Vector3(.026, .026, .014),
-      .225,
+      -.225,
       -.012,
       .082,
       pipWhite,
@@ -166,7 +166,7 @@ class VrControllerFeedbackVisuals {
     _lookStickPip = part(
       'look_stick_pip',
       vm.Vector3(.026, .026, .014),
-      -.225,
+      .225,
       -.012,
       .082,
       pipWhite,
@@ -235,15 +235,15 @@ class VrControllerFeedbackVisuals {
   final bool _usesLegacyGazeWindow;
   bool _gazeRevealed = false;
 
-  // Local +X projects LEFT in flutter_scene; the atlas has the same UV basis
-  // as VrRetainedSurface. Use the rig's real screen basis, including body yaw.
+  // Local +X projects RIGHT in flutter_scene 0.25+; the atlas has the same
+  // right-handed UV basis as VrRetainedSurface.
   static const _buttons = [
-    ('L', .285, .112, Color(0xFF13B4DD)),
-    ('R', -.285, .112, Color(0xFFFF9200)),
-    ('Y', .347, -.008, Color(0xFFFFCF31)),
-    ('B', -.347, -.008, Color(0xFFFF4564)),
-    ('X', .285, -.117, Color(0xFF3784FF)),
-    ('A', -.285, -.117, Color(0xFF19DF92)),
+    ('L', -.285, .112, Color(0xFF13B4DD)),
+    ('R', .285, .112, Color(0xFFFF9200)),
+    ('Y', -.347, -.008, Color(0xFFFFCF31)),
+    ('B', .347, -.008, Color(0xFFFF4564)),
+    ('X', -.285, -.117, Color(0xFF3784FF)),
+    ('A', .285, -.117, Color(0xFF19DF92)),
   ];
 
   final Node parent;
@@ -327,7 +327,7 @@ class VrControllerFeedbackVisuals {
   ) {
     final w = size.width;
     final h = size.height;
-    double px(double x) => (.5 - x / .8) * w;
+    double px(double x) => (.5 + x / .8) * w;
     double py(double y) => (.5 - y / .35) * h;
 
     // 1. Smartphone outer bezel rim and camera punch-hole.
@@ -381,7 +381,7 @@ class VrControllerFeedbackVisuals {
       final x0 = right ? w - 20 - sideWidth : 20.0;
       final outerX = right ? w - 20.0 : 20.0;
       final innerX = right ? x0 : x0 + sideWidth;
-      final cx = px(right ? -.225 : .225);
+      final cx = px(right ? .225 : -.225);
       final well = Path()
         ..addOval(
           Rect.fromCircle(
@@ -480,8 +480,8 @@ class VrControllerFeedbackVisuals {
 
     // 3. VirtualThumbstick concentric neon rings and crosshairs around both wells.
     for (final (stickX, color) in [
-      (.225, const Color(0xFF00E5FF)),
-      (-.225, const Color(0xFFFF9100)),
+      (-.225, const Color(0xFF00E5FF)),
+      (.225, const Color(0xFFFF9100)),
     ]) {
       final center = Offset(px(stickX), stickY);
       canvas.drawCircle(
@@ -525,7 +525,7 @@ class VrControllerFeedbackVisuals {
 
     // 4. Center panel frame, RECENTRAR / GRIP pill, and laser target reticle.
     final centerPanel = RRect.fromRectAndRadius(
-      Rect.fromLTRB(px(.108), 20, px(-.108), h - 20),
+      Rect.fromLTRB(px(-.108), 20, px(.108), h - 20),
       const Radius.circular(18),
     );
     canvas.drawRRect(
@@ -633,8 +633,8 @@ class VrControllerFeedbackVisuals {
     final grip = caption('GRIP');
     if (grip != null) label(grip, 0, .064, 13, color: captionColor);
     label('MANDO 3DoF VRLIZATE', 0, .143, 15, color: const Color(0xFF00E5FF));
-    label('FRENO', .055, -.131, 13);
-    label('GAS', -.055, -.131, 13);
+    label('FRENO', -.055, -.131, 13);
+    label('GAS', .055, -.131, 13);
   }
 
   static double _axis(double value) =>
@@ -666,23 +666,23 @@ class VrControllerFeedbackVisuals {
     _keys[4].pressed = state.btnX;
     _keys[5].pressed = state.btnA;
     _grip.pressed = state.grip;
-    final moveX = .225 - _axis(state.moveX) * .042;
+    final moveX = -.225 + _axis(state.moveX) * .042;
     final moveY = -.012 + _axis(state.moveY) * .042;
     _move(_moveStick, moveX, moveY);
     _move(_moveStickPip, moveX, moveY, z: .082);
-    final lookX = -.225 - _axis(state.lookX) * .042;
+    final lookX = .225 + _axis(state.lookX) * .042;
     final lookY = -.012 + _axis(state.lookY) * .042;
     _move(_lookStick, lookX, lookY);
     _move(_lookStickPip, lookX, lookY, z: .082);
     _move(
       _laserDot,
-      -_axis(state.driving ? state.steering : state.laserX) * .052,
+      _axis(state.driving ? state.steering : state.laserX) * .052,
       -.015 + (state.driving ? 0 : _axis(state.laserY) * .032),
       z: .055,
     );
     _throttle.visible = _brake.visible = state.driving;
-    _bar(_throttle, _pedal(state.throttle), -1);
-    _bar(_brake, _pedal(state.brake), 1);
+    _bar(_throttle, _pedal(state.throttle), 1);
+    _bar(_brake, _pedal(state.brake), -1);
   }
 
   void _move(Node node, double x, double y, {double z = .065}) {
@@ -747,7 +747,7 @@ class VrControllerFeedbackVisuals {
     _scratch.addScaled(up, -halfHeight * screenAlignmentY);
     _pose.setIdentity();
     for (var i = 0; i < 3; i++) {
-      _pose.setEntry(i, 0, -right[i] * scale);
+      _pose.setEntry(i, 0, right[i] * scale);
       _pose.setEntry(i, 1, up[i] * scale);
       _pose.setEntry(i, 2, -forward[i] * scale);
       _pose.setEntry(i, 3, _scratch[i]);

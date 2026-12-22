@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter_scene/scene.dart' as fs;
 import 'package:vector_math/vector_math.dart' as vm;
+
+import 'vr_pbr_definitions.dart';
 import 'package:vrlizate/vrlizate.dart' show VrWaterNormalSynth;
 
 /// Shared GPU bank of seamlessly looping crossing-wave normal maps for water
@@ -152,6 +154,9 @@ final class VrAnimatedWaterController {
       ..roughnessFactor = math.min(material.roughnessFactor, 0.14)
       ..normalScale = baseNormalScale;
     if (fs.Scene.isReadyToRender) {
+      VrPbrDefinitions.ensureFeatures(material, const {
+        fs.PhysicallyBasedFeature.clearcoat,
+      });
       material
         ..clearcoat = math.max(material.clearcoat, 0.42)
         ..clearcoatRoughness = math.min(material.clearcoatRoughness, 0.09);

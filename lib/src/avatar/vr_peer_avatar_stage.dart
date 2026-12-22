@@ -5,6 +5,7 @@ import 'package:flutter_scene/scene.dart' as fs;
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart';
 
+import '../vr_pbr_definitions.dart';
 import 'vr_avatar_geometry.dart';
 import 'vr_avatar_motion_frame.dart';
 import 'vr_avatar_node.dart';
@@ -240,7 +241,11 @@ class VrPeerAvatarStage {
         VrAvatarShape.softBox => (0.34, 0.28),
         VrAvatarShape.petal => (0.28, 0.36),
       };
-      final material = fs.PhysicallyBasedMaterial()
+      final material = fs.PhysicallyBasedMaterial(
+          definition: shape == VrAvatarShape.round
+              ? VrPbrDefinitions.sheen
+              : VrPbrDefinitions.standard,
+        )
         ..baseColorFactor = vm.Vector4(1, 1, 1, 1)
         ..vertexColorWeight = sharedMaterialVertexColorWeight
         ..roughnessFactor = roughness

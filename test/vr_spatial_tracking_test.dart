@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show Size;
 
+import 'package:flutter_scene/scene.dart' show Size2D;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -158,12 +158,12 @@ void main() {
       source.stream.add(
         _pose(2, q: vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), math.pi / 2)),
       );
-      _nearVector(rig.forward, vm.Vector3(1, 0, 0));
+      _nearVector(rig.forward, vm.Vector3(-1, 0, 0));
       source.stream.add(
         _pose(3, q: vm.Quaternion.axisAngle(vm.Vector3(0, 0, 1), math.pi / 2)),
       );
       _nearVector(rig.forward, vm.Vector3(0, 0, -1));
-      _nearVector(rig.up, vm.Vector3(1, 0, 0));
+      _nearVector(rig.up, vm.Vector3(-1, 0, 0));
     },
   );
 
@@ -174,14 +174,14 @@ void main() {
       source.stream.add(_pose(1, position: vm.Vector3(100, 4, 100)));
       _nearVector(rig.eyeCenter, vm.Vector3(3, 1.6, 7));
       source.stream.add(_pose(2, position: vm.Vector3(101, 4, 100)));
-      _nearVector(rig.eyeCenter, vm.Vector3(2, 1.6, 7));
+      _nearVector(rig.eyeCenter, vm.Vector3(4, 1.6, 7));
       _nearVector(rig.locomotionOrigin, vm.Vector3(3, 1.6, 7));
       rig.eyeCenter = vm.Vector3(10, 2, 20);
       for (var i = 3; i < 100; i++) {
         source.stream.add(_pose(i, position: vm.Vector3(101, 4, 100)));
       }
       _nearVector(rig.eyeCenter, vm.Vector3(10, 2, 20));
-      _nearVector(rig.locomotionOrigin, vm.Vector3(11, 2, 20));
+      _nearVector(rig.locomotionOrigin, vm.Vector3(9, 2, 20));
       rig.eyeCenter.add(vm.Vector3(0, 0, 2));
       source.stream.add(_pose(100, position: vm.Vector3(101, 4, 100)));
       _nearVector(rig.eyeCenter, vm.Vector3(10, 2, 22));
@@ -202,7 +202,7 @@ void main() {
     source.stream.add(
       _pose(2, q: vm.Quaternion.axisAngle(vm.Vector3(0, 0, 1), math.pi / 2)),
     );
-    _nearVector(rig.eyeCenter, origin + vm.Vector3(.1, .1, 0));
+    _nearVector(rig.eyeCenter, origin + vm.Vector3(-.1, .1, 0));
   });
 
   test(
@@ -210,7 +210,7 @@ void main() {
     () async {
       await controller.attach();
       source.stream.add(_pose(1));
-      const viewport = Size(1000, 900);
+      const viewport = Size2D(1000, 900);
       final object = rig.eyeCenter + vm.Vector3(0, 0, -3);
       final before = rig
           .eyeCamera(StereoEye.left)
@@ -219,8 +219,8 @@ void main() {
       final after = rig
           .eyeCamera(StereoEye.left)
           .worldToScreen(object, viewport)!;
-      expect(after.dx, lessThan(before.dx));
-      expect(rig.physicalTranslation.dot(vm.Vector3(-1, 0, 0)), greaterThan(0));
+      expect(after.x, lessThan(before.x));
+      expect(rig.physicalTranslation.dot(vm.Vector3(1, 0, 0)), greaterThan(0));
     },
   );
 
@@ -229,7 +229,7 @@ void main() {
     () async {
       await controller.attach();
       source.stream.add(_pose(1));
-      const viewport = Size(1000, 900);
+      const viewport = Size2D(1000, 900);
       final object = rig.eyeCenter + vm.Vector3(0, 0, -3);
       final before = rig
           .eyeCamera(StereoEye.left)
@@ -241,7 +241,7 @@ void main() {
       final after = rig
           .eyeCamera(StereoEye.left)
           .worldToScreen(object, viewport)!;
-      expect(after.dx, lessThan(before.dx));
+      expect(after.x, lessThan(before.x));
     },
   );
 
@@ -273,7 +273,7 @@ void main() {
         _pose(2, q: vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), -.2)),
       );
       controller.rotate(.5, 0);
-      expect(rig.yaw, closeTo(-.2, 1e-6));
+      expect(rig.yaw, closeTo(.2, 1e-6));
       final before = rig.forward.clone();
       source.stream.add(
         VrSpatialPose.unavailable(
@@ -285,7 +285,7 @@ void main() {
       expect(controller.isTracking, isFalse);
       _nearVector(rig.forward, before);
       controller.rotate(.1, 0);
-      expect(rig.yaw, closeTo(-.1, 1e-6));
+      expect(rig.yaw, closeTo(.3, 1e-6));
     },
   );
 
@@ -385,7 +385,7 @@ void main() {
       final expected =
           vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), -.4) *
           vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), -.2) *
-          vm.Quaternion(-roll.x, -roll.y, -roll.z, roll.w);
+          roll;
       _nearVector(rig.forward, _activeRotate(expected, vm.Vector3(0, 0, -1)));
       _nearVector(rig.up, _activeRotate(expected, vm.Vector3(0, 1, 0)));
     },
@@ -406,13 +406,7 @@ void main() {
       _nearVector(rig.up, before);
       now = const Duration(milliseconds: 250);
       controller.tick();
-      _nearVector(
-        rig.up,
-        _activeRotate(
-          vm.Quaternion(roll.x, -roll.y, -roll.z, roll.w),
-          vm.Vector3(0, 1, 0),
-        ),
-      );
+      _nearVector(rig.up, _activeRotate(roll, vm.Vector3(0, 1, 0)));
     },
   );
 
@@ -434,7 +428,7 @@ void main() {
       final expected =
           vm.Quaternion.axisAngle(vm.Vector3(0, 1, 0), -.3) *
           vm.Quaternion.axisAngle(vm.Vector3(1, 0, 0), -.2) *
-          vm.Quaternion(roll.x, -roll.y, -roll.z, roll.w);
+          roll;
       _nearVector(rig.up, _activeRotate(expected, vm.Vector3(0, 1, 0)));
     },
   );

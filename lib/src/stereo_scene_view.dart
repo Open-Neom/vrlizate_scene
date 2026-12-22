@@ -1520,8 +1520,9 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
     bool visible(StereoEye? eye) {
       final camera = eye == null ? _rig.centerCamera() : _rig.eyeCamera(eye);
       final optical = laser.cameraProjection;
-      final a = optical == null ? camera.worldToScreen(start, size) :
-          optical.projectIndex(isRight: _pointingRight!, viewport: size);
+      final a = optical == null
+          ? camera.worldToScreen(start, size.toSize2D())?.toOffset()
+          : optical.projectIndex(isRight: _pointingRight!, viewport: size);
       final b = laser.projectTarget(_pointingRight!, eye, size);
       return a != null && b != null && vrHandBeamInView(size, a, b);
     }
@@ -2554,8 +2555,7 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
       );
       button.nodes.first.localTransform = pose.transformAt(0, 0, 0);
       label.node.localTransform = pose.transformAt(0, 0, 0.04)
-        ..rotateX(pi / 2)
-        ..scaleByVector3(vm.Vector3(-1, 1, 1));
+        ..rotateX(pi / 2);
 
       _worldHomeButton = button;
       _worldHomeCenter = center.clone();
@@ -2750,9 +2750,13 @@ class _StereoSceneViewState extends State<_ReadyStereoSceneView>
                   ),
             );
             if (cropped.length == 2) {
-              _worldPanel.updateViewport(constraints.biggest, eyeDensity,
-                  left: cropped.first.viewport, right: cropped.last.viewport,
-                  supersample: canSupersample);
+              _worldPanel.updateViewport(
+                constraints.biggest,
+                eyeDensity,
+                left: cropped.first.viewport?.toRect(),
+                right: cropped.last.viewport?.toRect(),
+                supersample: canSupersample,
+              );
             }
             return cropped;
           }
@@ -3177,7 +3181,10 @@ class _ReticlePainter extends CustomPainter {
       if (mono) {
         var center = Offset(size.width * 0.5, size.height * 0.5);
         if (pointer != null) {
-          final projected = rig.centerCamera().worldToScreen(pointer, size);
+          final projected = rig
+              .centerCamera()
+              .worldToScreen(pointer, size.toSize2D())
+              ?.toOffset();
           if (projected == null) return;
           center = projected;
         }
@@ -3193,13 +3200,15 @@ class _ReticlePainter extends CustomPainter {
           size.height * 0.5,
         );
         if (pointer != null) {
-          final eyeSize = Size(size.width / 2, size.height);
+          final eyeSize = Size2D(size.width / 2, size.height);
           final left = rig
               .eyeCamera(StereoEye.left)
-              .worldToScreen(pointer, eyeSize);
+              .worldToScreen(pointer, eyeSize)
+              ?.toOffset();
           final right = rig
               .eyeCamera(StereoEye.right)
-              .worldToScreen(pointer, eyeSize);
+              .worldToScreen(pointer, eyeSize)
+              ?.toOffset();
           if (left == null || right == null) return;
           leftCenter = left;
           rightCenter = right + Offset(size.width / 2, 0);

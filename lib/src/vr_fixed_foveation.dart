@@ -72,7 +72,8 @@ class VrFixedFoveation {
       if (eye.target != null) {
         throw ArgumentError('Fixed foveation requires screen-target views');
       }
-      final viewport = eye.viewport ?? const ui.Rect.fromLTWH(0, 0, 1, 1);
+      final viewport =
+          eye.viewport?.toRect() ?? const ui.Rect.fromLTWH(0, 0, 1, 1);
       if (!_validViewport(viewport)) {
         throw ArgumentError.value(viewport, 'eye.viewport');
       }
@@ -111,10 +112,10 @@ class VrFixedFoveation {
         int order,
       ) => RenderView(
         camera: _CroppedEyeCamera(eye.camera, perspective, aspect, cameraCrop),
-        viewport: area,
+        viewport: area.toRect2D(),
         renderScale: scale,
         order: order,
-        filterQuality: ui.FilterQuality.low,
+        filterQuality: SamplingQuality.low,
         antiAliasingMode: eye.antiAliasingMode,
         layerMask: eye.layerMask,
         cullingPlanes: List.of(eye.cullingPlanes),
@@ -177,7 +178,8 @@ class VrFixedFoveation {
     for (var i = 0; i < eyes.length; i++) {
       final eye = eyes[i];
       if (eye.target != null) return eyes;
-      final viewport = eye.viewport ?? const ui.Rect.fromLTWH(0, 0, 1, 1);
+      final viewport =
+          eye.viewport?.toRect() ?? const ui.Rect.fromLTWH(0, 0, 1, 1);
       final perspective = eye.camera.projection;
       if (!_validViewport(viewport) || perspective is! PerspectiveProjection) {
         return eyes;
@@ -220,13 +222,13 @@ class VrFixedFoveation {
                   crop,
                 ),
           viewport: uncropped
-              ? viewport
+              ? viewport.toRect2D()
               : ui.Rect.fromLTWH(
                   viewport.left + viewport.width * crop.left,
                   viewport.top + viewport.height * crop.top,
                   viewport.width * crop.width,
                   viewport.height * crop.height,
-                ),
+                ).toRect2D(),
           renderScale: eye.renderScale ?? inheritedRenderScale,
           order: i,
           filterQuality: eye.filterQuality,

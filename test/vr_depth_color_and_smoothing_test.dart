@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_scene/scene.dart' show Size2D;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -170,18 +171,24 @@ void main() {
         final fullVp = fullEyes[i].viewport!;
         final fullPx = fullEyes[i].camera.worldToScreen(
           worldPoint,
-          Size(screenSize.width * fullVp.width, screenSize.height * fullVp.height),
+          Size2D(
+            screenSize.width * fullVp.width,
+            screenSize.height * fullVp.height,
+          ),
         )!;
-        final fullScreenX = screenSize.width * fullVp.left + fullPx.dx;
-        final fullScreenY = screenSize.height * fullVp.top + fullPx.dy;
+        final fullScreenX = screenSize.width * fullVp.left + fullPx.x;
+        final fullScreenY = screenSize.height * fullVp.top + fullPx.y;
 
         final cropVp = croppedEyes[i].viewport!;
         final cropPx = croppedEyes[i].camera.worldToScreen(
           worldPoint,
-          Size(screenSize.width * cropVp.width, screenSize.height * cropVp.height),
+          Size2D(
+            screenSize.width * cropVp.width,
+            screenSize.height * cropVp.height,
+          ),
         )!;
-        final cropScreenX = screenSize.width * cropVp.left + cropPx.dx;
-        final cropScreenY = screenSize.height * cropVp.top + cropPx.dy;
+        final cropScreenX = screenSize.width * cropVp.left + cropPx.x;
+        final cropScreenY = screenSize.height * cropVp.top + cropPx.y;
 
         expect(cropScreenX, closeTo(fullScreenX, 1e-2));
         expect(cropScreenY, closeTo(fullScreenY, 1e-2));

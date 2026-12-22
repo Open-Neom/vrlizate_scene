@@ -145,7 +145,7 @@ void main() {
     );
     expect(root.children.take(7).every((n) => n.visible), isTrue);
     expect(root.children.skip(7).every((n) => !n.visible), isTrue);
-    expect(root.children.first.position.x, closeTo(-0.20, 1e-5));
+    expect(root.children.first.position.x, closeTo(0.20, 1e-5));
 
     hands.dispose();
   });

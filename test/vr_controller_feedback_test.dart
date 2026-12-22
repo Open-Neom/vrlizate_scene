@@ -36,13 +36,13 @@ void main() {
             expect(views[i].viewport, expected[i].viewport);
             final actualPoint = views[i].camera.worldToScreen(
               atDepth,
-              const Size(400, 400),
+              const Size2D(400, 400),
             )!;
             final expectedPoint = expected[i].camera.worldToScreen(
               atDepth,
-              const Size(400, 400),
+              const Size2D(400, 400),
             )!;
-            expect((actualPoint - expectedPoint).distance, lessThan(1e-6));
+            expect((actualPoint - expectedPoint).length, lessThan(1e-6));
           }
           // Simulates the transparent output from the isolated feedback scene:
           // only the model's covered pixels are composited over the opaque world.
@@ -179,7 +179,7 @@ void main() {
       expect(fixture.node(visual, 'R').position.z, closeTo(.046, 1e-6));
       expect(
         fixture.node(visual, 'move_stick').position.x,
-        closeTo(.183, 1e-6),
+        closeTo(-.183, 1e-6),
       );
       expect(
         fixture.node(visual, 'look_stick').position.y,
@@ -187,7 +187,7 @@ void main() {
       );
       expect(
         fixture.node(visual, 'laser_dot').position.x,
-        closeTo(-.026, 1e-6),
+        closeTo(.026, 1e-6),
       );
       expect(visual.root.localTransform, same(transform));
       expect(visual.root.children, hasLength(count));
@@ -202,7 +202,7 @@ void main() {
       expect(fixture.node(visual, 'A').position.z, closeTo(.046, 1e-6));
       expect(
         fixture.node(visual, 'move_stick').position.x,
-        closeTo(.225, 1e-6),
+        closeTo(-.225, 1e-6),
       );
       visual.setState(const VrControllerFeedbackState());
       expect(visual.root.visible, isFalse);
@@ -231,14 +231,14 @@ void main() {
       );
       expect(
         fixture.node(visual, 'laser_dot').position.x,
-        closeTo(-.052, 1e-6),
+        closeTo(.052, 1e-6),
       );
       expect(fixture.node(visual, 'throttle').visible, isTrue);
       expect(fixture.node(visual, 'throttle').scale.x, closeTo(.04, 1e-6));
       expect(fixture.node(visual, 'brake').scale.x, closeTo(.08, 1e-6));
       expect(
         fixture.node(visual, 'move_stick').position.x,
-        closeTo(.225, 1e-6),
+        closeTo(-.225, 1e-6),
       );
       expect(
         fixture.node(visual, 'look_stick').position.y,
@@ -271,25 +271,25 @@ void main() {
           final camera = rig.eyeCamera(eye);
           final left = camera.worldToScreen(
             fixture.node(visual, 'L').globalTransform.getTranslation(),
-            const Size(400, 400),
+            const Size2D(400, 400),
           )!;
           final right = camera.worldToScreen(
             fixture.node(visual, 'R').globalTransform.getTranslation(),
-            const Size(400, 400),
+            const Size2D(400, 400),
           )!;
-          expect(left.dx, lessThan(right.dx));
-          expect(left.dy, closeTo(right.dy, .001));
+          expect(left.x, lessThan(right.x));
+          expect(left.y, closeTo(right.y, .001));
           final center = camera.worldToScreen(
             visual.root.position,
-            const Size(400, 400),
+            const Size2D(400, 400),
           )!;
-          expect(center.dy, closeTo(336, .01));
+          expect(center.y, closeTo(336, .01));
         }
       }
-      // Atlas UVs put the canvas left-hand L at local +X, not mirrored text.
+      // Atlas UVs put the canvas right-hand edge at local +X, not mirrored text.
       final surface = fixture.artworks.single;
       expect(surface.geometry.vertices[1].x, greaterThan(0));
-      expect(surface.geometry.uvs[1].x, 0);
+      expect(surface.geometry.uvs[1].x, 1);
       visual.dispose();
     },
   );
@@ -306,7 +306,7 @@ void main() {
       rig.bodyYaw = .8;
       rig.bodyPitch = -.15;
       visual.setState(const VrControllerFeedbackState(connected: true));
-      const size = Size(400, 400);
+      const size = Size2D(400, 400);
 
       for (final fov in [1.2, .5]) {
         rig.cameraRig.fovY = fov;
@@ -324,14 +324,14 @@ void main() {
             rig.convergencePoint!,
             size,
           )!;
-          final disparity = center.dx - convergence.dx;
+          final disparity = center.x - convergence.x;
           disparityFromConvergence.add(disparity);
           expect(
             disparity,
             eye == StereoEye.left ? lessThan(-1) : greaterThan(1),
             reason: 'the controller projects beyond the convergence plane',
           );
-          expect(center.dy, closeTo(336, .01));
+          expect(center.y, closeTo(336, .01));
 
           final corners = [
             for (final x in [-.4, .4])
@@ -344,10 +344,10 @@ void main() {
                 )!,
           ];
           for (final corner in corners) {
-            expect(corner.dx, inInclusiveRange(0, size.width));
-            expect(corner.dy, inInclusiveRange(0, size.height));
+            expect(corner.x, inInclusiveRange(0, size.width));
+            expect(corner.y, inInclusiveRange(0, size.height));
           }
-          final artworkWidth = (corners[2].dx - corners[0].dx).abs();
+          final artworkWidth = (corners[2].x - corners[0].x).abs();
           expect(
             artworkWidth,
             greaterThan(size.width * .27),
@@ -622,9 +622,9 @@ void main() {
       for (final eye in StereoEye.values) {
         final center = rig
             .eyeCamera(eye)
-            .worldToScreen(visual.root.position, const Size(400, 400))!;
+            .worldToScreen(visual.root.position, const Size2D(400, 400))!;
         expect(
-          center.dy,
+          center.y,
           closeTo(336, .01),
           reason: 'model follows rendered eye basis',
         );

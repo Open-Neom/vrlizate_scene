@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
 // Real Scene CPU primitive as a winding reference, without GPU allocation.
-// ignore: implementation_imports
-import 'package:flutter_scene/src/geometry/primitives.dart'
+// ignore: depend_on_referenced_packages, implementation_imports
+import 'package:scene3d/src/geometry/primitives.dart'
     show buildCuboidArrays;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;

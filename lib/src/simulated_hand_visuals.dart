@@ -6,6 +6,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import '../domain/services/vr_depth_color_palette.dart';
 import 'simulated_finger_pose.dart';
+import 'vr_pbr_definitions.dart';
 import 'vr_sculpted_geometry.dart';
 import 'vr_spatial_tracking.dart';
 
@@ -38,7 +39,9 @@ class SimulatedHandVisuals {
         : null;
     for (var side = 0; side < 2; side++) {
       final sideName = side == 0 ? 'r' : 'l';
-      final handMat = PhysicallyBasedMaterial()
+      final handMat = PhysicallyBasedMaterial(
+          definition: VrPbrDefinitions.clearcoatSheen,
+        )
         ..alphaMode = AlphaMode.blend
         ..baseColorFactor = vm.Vector4(
           glowColor.r,
@@ -57,7 +60,9 @@ class SimulatedHandVisuals {
         ..clearcoatRoughness = 0.16
         ..sheenColor = vm.Vector4(glowColor.r, glowColor.g, glowColor.b, 1.0)
         ..sheenRoughness = 0.50;
-      final tipMat = PhysicallyBasedMaterial()
+      final tipMat = PhysicallyBasedMaterial(
+          definition: VrPbrDefinitions.clearcoat,
+        )
         ..alphaMode = AlphaMode.blend
         ..baseColorFactor = vm.Vector4(1, 1, 1, 0.85)
         ..emissiveFactor = vm.Vector4(glowColor.r, glowColor.g, glowColor.b, 1)
@@ -196,9 +201,9 @@ class SimulatedHandVisuals {
         final rawRel = sample.headRelativeMeters;
         final targetLocal = _handCenter
           ..setValues(
-            // flutter_scene's screenRight is -X at rest; negate +X user-right so
-            // the right hand renders on the right viewport side matching laserX.
-            (-rawRel.x).clamp(-0.68, 0.68),
+            // flutter_scene 0.25+ is right-handed (+X = screen-right at rest),
+            // matching rawRel.x user-right directly.
+            rawRel.x.clamp(-0.68, 0.68),
             rawRel.y.clamp(-0.58, 0.48),
             // Ergonomic minimum stereo distance (-0.48m): never "muy pegado"!
             rawRel.z.clamp(-1.35, -0.48),
@@ -273,7 +278,7 @@ class SimulatedHandVisuals {
       final palmTransform = _nodes[base].localTransform;
       _pose.solve(
         isTracked ? sample : null,
-        isTracked ? -mirror : mirror,
+        mirror,
         seconds * 1.8 + side * 1.5,
       );
       if (_batches.isNotEmpty) {

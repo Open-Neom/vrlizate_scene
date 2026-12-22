@@ -256,8 +256,8 @@ abstract final class VrSpatialPhotoMeshBuilder {
       final edgeV = math.min(v, 1.0 - v);
       for (var c = 0; c <= cols; c++) {
         final u = c / cols; // 0 = left, 1 = right
-        // Renderer convention: screen-right is -X when looking along -Z.
-        final x = (0.5 - u) * widthMeters;
+        // Right-handed convention: screen-right is +X when looking along -Z.
+        final x = (u - 0.5) * widthMeters;
         final edgeU = math.min(u, 1.0 - u);
         final minEdge = math.min(edgeU, edgeV);
         final feather = edgeFeather <= 1e-4
@@ -312,7 +312,7 @@ abstract final class VrSpatialPhotoMeshBuilder {
           positions[iU + 1] - positions[iD + 1],
           positions[iU + 2] - positions[iD + 2],
         );
-        final n = ty.cross(tx);
+        final n = tx.cross(ty);
         if (n.length2 > 1e-8) {
           n.normalize();
           if (n.z < 0) n.negate();
@@ -332,8 +332,8 @@ abstract final class VrSpatialPhotoMeshBuilder {
         final b = a + 1;
         final d = (r + 1) * (cols + 1) + c;
         final e = d + 1;
-        // Front face oriented toward +Z (viewer).
-        indices.addAll([a, b, d, b, e, d]);
+        // Front face oriented CCW toward +Z (viewer).
+        indices.addAll([a, d, b, b, d, e]);
       }
     }
 

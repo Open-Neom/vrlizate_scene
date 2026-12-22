@@ -1,6 +1,6 @@
 import 'dart:math';
-import 'dart:ui' show Offset, Size;
 
+import 'package:flutter_scene/scene.dart' show Size2D;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -25,7 +25,7 @@ void main() {
           stereoImageInset: 0.10,
         );
         final point = rig.convergencePoint!;
-        const eyeViewport = Size(100, 100);
+        const eyeViewport = Size2D(100, 100);
 
         final left = rig
             .eyeCamera(StereoEye.left)
@@ -36,8 +36,8 @@ void main() {
 
         expect(left, isNotNull);
         expect(right, isNotNull);
-        expect(left!.dx, closeTo(55, 1e-5));
-        expect(right!.dx, closeTo(45, 1e-5));
+        expect(left!.x, closeTo(55, 1e-5));
+        expect(right!.x, closeTo(45, 1e-5));
       },
     );
 
@@ -94,11 +94,11 @@ void main() {
         final leftRay = rig.leftGazeRay;
         final rightRay = rig.rightGazeRay;
 
-        // Renderer screen-right is world -X for an identity head pose.
-        expect(leftRay.origin.x, closeTo(0.032, 1e-6));
+        // Renderer screen-right is world +X for an identity head pose.
+        expect(leftRay.origin.x, closeTo(-0.032, 1e-6));
         expect(leftRay.origin.y, closeTo(1.6, 1e-6));
 
-        expect(rightRay.origin.x, closeTo(-0.032, 1e-6));
+        expect(rightRay.origin.x, closeTo(0.032, 1e-6));
         expect(rightRay.origin.y, closeTo(1.6, 1e-6));
 
         final convPoint = rig.convergencePoint!;
@@ -135,11 +135,11 @@ void main() {
         final rightCam = rig.eyeCamera(StereoEye.right);
 
         // Left camera points strictly along forward (-Z): target is pos + forward
-        expect(leftCam.target.x, closeTo(0.032, 1e-6));
+        expect(leftCam.target.x, closeTo(-0.032, 1e-6));
         expect(leftCam.target.z, closeTo(-1.0, 1e-6));
 
         // Right camera points strictly along forward (-Z): target is pos + forward
-        expect(rightCam.target.x, closeTo(-0.032, 1e-6));
+        expect(rightCam.target.x, closeTo(0.032, 1e-6));
         expect(rightCam.target.z, closeTo(-1.0, 1e-6));
       },
     );
@@ -148,15 +148,15 @@ void main() {
       'projected near/far disparity has physical crossed/uncrossed signs',
       () {
         final rig = StereoHeadRig(eyeCenter: vm.Vector3(0, 1.6, 0));
-        for (final size in const [Size(1200, 1080), Size(1000, 800)]) {
+        for (final size in const [Size2D(1200, 1080), Size2D(1000, 800)]) {
           for (final fov in [0.9, 1.2]) {
             final left = rig.eyeCamera(StereoEye.left, fovRadiansY: fov);
             final right = rig.eyeCamera(StereoEye.right, fovRadiansY: fov);
             final insetDisparity = size.width * rig.stereoImageInset;
             double disparity(double depth) {
               final point = rig.eyeCenter + rig.forward * depth;
-              return left.worldToScreen(point, size)!.dx -
-                  right.worldToScreen(point, size)!.dx -
+              return left.worldToScreen(point, size)!.x -
+                  right.worldToScreen(point, size)!.x -
                   insetDisparity;
             }
 
@@ -172,7 +172,7 @@ void main() {
     test(
       'off-axis panel corners have no vertical disparity at rotated poses',
       () {
-        const size = Size(1200, 1080);
+        const size = Size2D(1200, 1080);
         final rig = StereoHeadRig(eyeCenter: vm.Vector3(2, 1.6, -3));
         for (final rotation in [
           vm.Quaternion.identity(),
@@ -191,9 +191,9 @@ void main() {
                     rig.up * y;
                 final l = left.worldToScreen(point, size)!;
                 final r = right.worldToScreen(point, size)!;
-                expect(l.dy, closeTo(r.dy, 1e-3));
+                expect(l.y, closeTo(r.y, 1e-3));
                 final disparity =
-                    l.dx - r.dx - size.width * rig.stereoImageInset;
+                    l.x - r.x - size.width * rig.stereoImageInset;
                 if (depth == 1.8) {
                   expect(disparity, closeTo(0, 1e-3));
                 } else if (depth < 1.8) {
@@ -211,7 +211,7 @@ void main() {
     test('rays through inset-adjusted reticles agree with eye gaze rays', () {
       final rig = StereoHeadRig(eyeCenter: vm.Vector3(2, 1.6, -3));
       rig.cameraRig.rotation = vm.Quaternion.euler(0.7, 0.3, 0.2);
-      const size = Size(1200, 1080);
+      const size = Size2D(1200, 1080);
       for (final eye in StereoEye.values) {
         final inset = eye == StereoEye.left
             ? rig.stereoImageInset
@@ -219,7 +219,7 @@ void main() {
         final ray = rig
             .eyeCamera(eye)
             .screenPointToRay(
-              Offset(size.width * (1 + inset) / 2, size.height / 2),
+              vm.Vector2(size.width * (1 + inset) / 2, size.height / 2),
               size,
             );
         expect(
@@ -232,7 +232,7 @@ void main() {
     test(
       'zero IPD removes depth disparity and non-finite convergence is disabled',
       () {
-        const size = Size(1200, 1080);
+        const size = Size2D(1200, 1080);
         final rig = StereoHeadRig(ipd: 0, stereoImageInset: 0);
         final point = vm.Vector3(0.2, 0.1, -0.8);
         expect(
@@ -247,7 +247,7 @@ void main() {
             rig
                 .eyeCamera(StereoEye.left)
                 .worldToScreen(point, size)!
-                .dx
+                .x
                 .isFinite,
             isTrue,
           );

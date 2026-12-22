@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_scene/scene.dart' as fs;
 import 'package:vector_math/vector_math.dart' as vm;
 
+import 'vr_pbr_definitions.dart';
+
 /// Explicit host style. The loader never guesses a species from a file name.
 final class VrNaturalBiome {
   const VrNaturalBiome({
@@ -100,7 +102,7 @@ abstract final class VrLeafClusters {
     vm.Vector4? tint,
     double subsurfaceTranslucency = 0.34,
   }) =>
-      fs.PhysicallyBasedMaterial()
+      fs.PhysicallyBasedMaterial(definition: VrPbrDefinitions.foliage)
         ..baseColorTexture = fs.Texture2D.fromPixels(
           createMask(),
           maskSize,

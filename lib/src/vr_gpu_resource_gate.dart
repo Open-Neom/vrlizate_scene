@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_scene/scene.dart' show Scene;
+import 'package:flutter_scene/scene.dart' show FlutterScene, Scene;
 import 'package:sint/sint.dart';
 
 import 'vr_world_navigation_scope.dart';
@@ -52,7 +52,11 @@ class _VrGpuResourceGateState extends State<VrGpuResourceGate> {
     final attempt = ++_attempt;
     try {
       await Future<void>.sync(
-        widget.initialize ?? Scene.initializeStaticResources,
+        widget.initialize ??
+            () {
+              FlutterScene.ensureInitialized();
+              return Scene.initializeStaticResources();
+            },
       ).timeout(widget.timeout);
       final ready = (widget.isReady ?? () => Scene.isReadyToRender)();
       if (!ready) {

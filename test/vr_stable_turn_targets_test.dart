@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect, Size;
 
-import 'package:flutter_scene/scene.dart' show RenderView;
+import 'package:flutter_scene/scene.dart' show RenderView, Size2D;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -79,12 +79,12 @@ void main() {
             final (aw, ah) = size(a[k]);
             final (bw, bh) = size(b[k]);
             final ra = a[k].camera.screenPointToRay(
-              Offset(.71 * aw, .42 * ah),
-              Size(aw.toDouble(), ah.toDouble()),
+              vm.Vector2(.71 * aw, .42 * ah),
+              Size2D(aw.toDouble(), ah.toDouble()),
             );
             final rb = b[k].camera.screenPointToRay(
-              Offset(.71 * bw, .42 * bh),
-              Size(bw.toDouble(), bh.toDouble()),
+              vm.Vector2(.71 * bw, .42 * bh),
+              Size2D(bw.toDouble(), bh.toDouble()),
             );
             expect(ra.origin.distanceTo(rb.origin), lessThan(1e-6));
             expect(

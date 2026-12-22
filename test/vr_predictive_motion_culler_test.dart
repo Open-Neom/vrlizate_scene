@@ -34,7 +34,7 @@ void main() {
         expect(culler.state.saccadicScissorScale, 1.0);
 
         for (var i = 0; i < 6; i++) {
-          rig.rotate(-0.04, 0.0); // 2.4 rad/s rightward (+screenRight)
+          rig.rotate(0.04, 0.0); // 2.4 rad/s rightward (+screenRight)
           culler.update(
             forward: rig.forward,
             screenRight: rig.screenRight,

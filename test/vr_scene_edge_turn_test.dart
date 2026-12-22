@@ -47,12 +47,12 @@ void main() {
     expect(input.rig.bodyYaw, 0);
     expect(input.rig.eyeCenter.z, closeTo(.75, 1e-5));
     frames(input, 240);
-    expect(input.rig.bodyYaw, closeTo(-math.pi, .002));
+    expect(input.rig.bodyYaw, closeTo(math.pi, .002));
     expect(input.rig.forward.z, closeTo(1, 1e-5));
     expect(input.rig.eyeCenter.x, closeTo(0, 1e-5));
     expect(input.rig.eyeCenter.z, closeTo(6.75, 1e-4));
     frames(input, 180);
-    expect(input.rig.bodyYaw, closeTo(-math.pi, .002));
+    expect(input.rig.bodyYaw, closeTo(math.pi, .002));
     expect(input.rig.eyeCenter.z, greaterThan(6.75));
   });
 
@@ -62,7 +62,7 @@ void main() {
       final travel = input.rig.screenRight * x;
       move(input, x, 0);
       frames(input, 240);
-      expect(input.rig.bodyYaw, closeTo(-x * math.pi / 2, .002));
+      expect(input.rig.bodyYaw, closeTo(x * math.pi / 2, .002));
       expect(input.rig.forward.dot(travel), closeTo(1, 1e-5));
       expect(input.rig.eyeCenter.z, closeTo(0, 1e-5));
     }
@@ -86,15 +86,15 @@ void main() {
       input.update(1 / 60);
     }
     expect(input.rig.cameraRig.yaw, closeTo(.4, 1e-9));
-    expect(input.rig.bodyYaw, closeTo(-math.pi, .002));
-    expect(input.rig.yaw, closeTo(-math.pi + .4, .002));
+    expect(input.rig.bodyYaw, closeTo(math.pi, .002));
+    expect(input.rig.yaw, closeTo(math.pi + .4, .002));
   });
 
   test('manual look cancels assist until the left stick is released', () {
     final input = controller();
     move(input, 0, -1);
     frames(input, 60);
-    expect(input.rig.bodyYaw, lessThan(0));
+    expect(input.rig.bodyYaw, greaterThan(0));
     input.handleEvent(
       VrInputEvent(
         type: VrInputType.navigate,
@@ -118,7 +118,7 @@ void main() {
     frames(input, 1);
     move(input, 0, -1);
     frames(input, 90);
-    expect(input.rig.bodyYaw, lessThan(stopped));
+    expect(input.rig.bodyYaw, greaterThan(stopped));
   });
 
   test('remote timeout and disabled seated locomotion cannot keep turning', () {
@@ -139,7 +139,7 @@ void main() {
       final input = controller();
       move(input, 0, -1);
       frames(input, hz * 5, hz);
-      expect(input.rig.bodyYaw, closeTo(-math.pi, .002));
+      expect(input.rig.bodyYaw, closeTo(math.pi, .002));
       expect(input.rig.eyeCenter.z, closeTo(15, .0002));
     }
   });

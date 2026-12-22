@@ -1,6 +1,4 @@
-import 'dart:ui' show Size;
-
-import 'package:flutter_scene/scene.dart' show PerspectiveProjection;
+import 'package:flutter_scene/scene.dart' show PerspectiveProjection, Size2D;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -33,7 +31,7 @@ void main() {
         convergenceDistance: 1.8,
         stereoImageInset: 0,
       );
-      const eyeViewport = Size(200, 100);
+      const eyeViewport = Size2D(200, 100);
       final point = rig.convergencePoint!;
       final left = rig
           .eyeCamera(StereoEye.left)
@@ -42,8 +40,8 @@ void main() {
           .eyeCamera(StereoEye.right)
           .worldToScreen(point, eyeViewport);
       // Zero disparity at the convergence plane, in both eyes.
-      expect(left!.dx, closeTo(100, 1e-4));
-      expect(right!.dx, closeTo(100, 1e-4));
+      expect(left!.x, closeTo(100, 1e-4));
+      expect(right!.x, closeTo(100, 1e-4));
       // Only the horizontal term differs from the plain perspective matrix.
       final plain = PerspectiveProjection(
         fovRadiansY: rig.cameraRig.fovY,

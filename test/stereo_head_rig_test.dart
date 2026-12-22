@@ -1,7 +1,6 @@
-import 'dart:ui' show Rect, Size;
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_scene/scene.dart' show PerspectiveCamera;
+import 'package:flutter_scene/scene.dart'
+    show PerspectiveCamera, Rect2D, Size2D;
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart' show CameraRig;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -37,13 +36,13 @@ void main() {
       final rig = StereoHeadRig();
       final views = rig.buildStereoViews();
       expect(views, hasLength(2));
-      expect(views[0].viewport, const Rect.fromLTWH(0, 0, 0.5, 1));
-      expect(views[1].viewport, const Rect.fromLTWH(0.5, 0, 0.5, 1));
+      expect(views[0].viewport, const Rect2D.fromLTWH(0, 0, 0.5, 1));
+      expect(views[1].viewport, const Rect2D.fromLTWH(0.5, 0, 0.5, 1));
     });
 
     test('stereo pair matches individual eyes across poses and optics', () {
       final rig = StereoHeadRig(eyeCenter: vm.Vector3(2, 1.6, -4));
-      const size = Size(1000, 900);
+      const size = Size2D(1000, 900);
       for (final body in [0.0, 0.6]) {
         rig.bodyYaw = body;
         rig.bodyPitch = -body / 2;
@@ -129,8 +128,8 @@ void main() {
       final rig = _CustomCameraRig();
       final views = rig.buildStereoViews(fovRadiansY: 0.9);
       expect(rig.requestedEyes, [StereoEye.left, StereoEye.right]);
-      expect(views[0].camera.position.x, closeTo(10.032, 1e-5));
-      expect(views[1].camera.position.x, closeTo(9.968, 1e-5));
+      expect(views[0].camera.position.x, closeTo(9.968, 1e-5));
+      expect(views[1].camera.position.x, closeTo(10.032, 1e-5));
       for (final view in views) {
         expect((view.camera as PerspectiveCamera).fovRadiansY, 0.9);
       }

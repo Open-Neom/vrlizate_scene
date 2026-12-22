@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:flutter_scene/scene.dart' show SizeToSize2D, Vector2ToOffset;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/src/stereo_head_rig.dart';
@@ -18,7 +19,10 @@ void main() {
     for (final profile in [null, VrViewerProfile(lensDistortionK1: .18)]) {
       final mask = vrWorldCameraMask(viewport, rig, model, profile);
       for (final side in StereoEye.values) {
-        final pos = rig.eyeCamera(side).worldToScreen(center, eye)!;
+        final pos = rig
+            .eyeCamera(side)
+            .worldToScreen(center, eye.toSize2D())!
+            .toOffset();
         final offset = Offset(side == StereoEye.left ? 0 : 500, 0);
         expect(mask.contains(pos + offset), isFalse);
         expect(mask.contains(const Offset(15, 35) + offset), isTrue);

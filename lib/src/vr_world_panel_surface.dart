@@ -8,8 +8,9 @@ import 'package:vrlizate_widgets/vrlizate_widgets.dart' show VrWidgetConstants;
 import 'vr_sculpted_geometry.dart';
 
 /// One live control surface in the scene, shared by the stereo cameras.
-/// The node origin is the center of the interactive face. The positive local
-/// X edge is the left edge of Flutter Scene's texture and positive Y is up.
+/// The node origin is the center of the interactive face. Negative local X
+/// is the left edge of Flutter Scene's texture, positive local X is the right
+/// edge, and positive Y is up.
 class VrWorldPanelSurface {
   VrWorldPanelSurface({
     required String id,
@@ -179,7 +180,7 @@ class VrWorldPanelSurface {
     _cursor.visible = uv != null;
     if (uv != null) {
       _cursor.localTransform = vm.Matrix4.translationValues(
-        (.5 - uv.dx) * widthMeters,
+        (uv.dx - .5) * widthMeters,
         (.5 - uv.dy) * heightMeters,
         uv.dy < 0 ? .021 : .007,
       );

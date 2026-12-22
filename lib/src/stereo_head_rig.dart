@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_scene/scene.dart';
@@ -272,9 +271,6 @@ class StereoHeadRig implements RotationTarget {
       : orientation.rotated(vm.Vector3(0, 0, -1));
 
   /// World-space local +X direction of the underlying vrlizate rig.
-  ///
-  /// This differs from [screenRight] because flutter_scene's view convention
-  /// uses `up.cross(forward)` for its horizontal camera axis.
   vm.Vector3 get right => !_hasBodyOffset
       ? cameraRig.headTransform.right
       : orientation.rotated(vm.Vector3(1, 0, 0));
@@ -285,12 +281,12 @@ class StereoHeadRig implements RotationTarget {
       : orientation.rotated(vm.Vector3(0, 1, 0));
 
   /// World direction that projects toward the right edge of an eye viewport.
-  vm.Vector3 get screenRight => up.cross(forward)..normalize();
+  ///
+  /// Matches flutter_scene 0.25+'s right-handed camera basis
+  /// (`forward.cross(up)` = `+X` when facing `-Z` with `+Y` up).
+  vm.Vector3 get screenRight => forward.cross(up)..normalize();
 
   /// Physical left/right eye position in the renderer's screen basis.
-  ///
-  /// Using the rig's local +X for the baseline would swap the stereo images
-  /// relative to flutter_scene's view basis and invert perceived depth.
   vm.Vector3 eyePosition(StereoEye eye) =>
       eyeCenter + screenRight * _eyeOffset(eye);
 
@@ -389,7 +385,7 @@ class StereoHeadRig implements RotationTarget {
   List<RenderView> buildMonoViews({double? fovRadiansY}) => [
     RenderView(
       camera: centerCamera(fovRadiansY: fovRadiansY),
-      viewport: const Rect.fromLTWH(0, 0, 1, 1),
+      viewport: const Rect2D.fromLTWH(0, 0, 1, 1),
     ),
   ];
 
@@ -399,11 +395,11 @@ class StereoHeadRig implements RotationTarget {
     return [
       RenderView(
         camera: eyeCamera(StereoEye.left, fovRadiansY: fovRadiansY),
-        viewport: const Rect.fromLTWH(0, 0, 0.5, 1),
+        viewport: const Rect2D.fromLTWH(0, 0, 0.5, 1),
       ),
       RenderView(
         camera: eyeCamera(StereoEye.right, fovRadiansY: fovRadiansY),
-        viewport: const Rect.fromLTWH(0.5, 0, 0.5, 1),
+        viewport: const Rect2D.fromLTWH(0.5, 0, 0.5, 1),
       ),
     ];
   }
@@ -471,10 +467,11 @@ final class _ShiftedPerspectiveProjection extends PerspectiveProjection {
   @override
   vm.Matrix4 getProjectionMatrix(double aspectRatio, {vm.Vector2? jitter}) {
     final matrix = super.getProjectionMatrix(aspectRatio, jitter: jitter);
-    // flutter_scene uses a left-handed view: clip.w = view.z and
-    // clip.x = P00 * view.x + P02 * view.z. At the convergence point,
-    // view.x = -eyeOffset, so adding P00 * eyeOffset / distance cancels
-    // baseline disparity. The independent inset remains in normalized space.
+    // flutter_scene's view basis maps +Z along forward and +X along right:
+    // clip.w = view.z and clip.x = P00 * view.x + P02 * view.z. At the
+    // convergence point, view.x = -eyeOffset, so adding
+    // P00 * eyeOffset / distance cancels baseline disparity. The independent
+    // inset remains in normalized space.
     matrix.storage[8] +=
         horizontalShift + matrix.storage[0] * eyeOffsetOverConvergence;
     return matrix;

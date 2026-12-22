@@ -77,17 +77,20 @@ void main() {
       final bounds = tester.getRect(viewport);
       final eyeSize = Size(bounds.width * .5, bounds.height);
       final location = host.node!.globalTransform.transformed3(
-        vm.Vector3(-.11, 0, 0),
+        vm.Vector3(.11, 0, 0),
       );
-      final filter = tester.widget<VrLensWarpPostProcess>(
-        find.byType(VrLensWarpPostProcess),
+      final filter = tester.widget<VrStereoCompositePostProcess>(
+        find.byType(VrStereoCompositePostProcess),
       );
       for (final warp in [false, true]) {
         // Exercise both outcomes of the shader binding, including hosts without the filter.
         filter.onFilterActiveChanged!(warp);
         for (final eye in StereoEye.values) {
           final left = eye == StereoEye.left;
-          final source = rig.eyeCamera(eye).worldToScreen(location, eyeSize)!;
+          final source = rig
+              .eyeCamera(eye)
+              .worldToScreen(location, eyeSize.toSize2D())!
+              .toOffset();
           final shown = warp
               ? VrLensWarpMath.displayEyePoint(
                   source,
@@ -121,11 +124,11 @@ void main() {
           );
           if (s.apertureMask > 0 || s.greenBorderMask <= 0) continue;
           final ray = cam.screenPointToRay(
-            Offset(
+            vm.Vector2(
               s.greenEyeUv.dx * eyeSize.width,
               s.greenEyeUv.dy * eyeSize.height,
             ),
-            eyeSize,
+            eyeSize.toSize2D(),
           );
           ray.direction.normalize();
           final hit = host.hitTest(ray);

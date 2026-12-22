@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_scene/scene.dart' show SizeToSize2D, Vector2ToOffset;
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart'
     show VrHandPosture, VrPinchFinger, VrPinchTapAndTypeDetector;
@@ -298,7 +299,7 @@ class VrHandLaserController extends ChangeNotifier with VrSintReactiveMixin {
     final rig = _rig;
     if (rig == null || right != _right || !registered(right)) return null;
     final camera = eye == null ? rig.centerCamera() : rig.eyeCamera(eye);
-    final target = camera.worldToScreen(_target, size);
+    final target = camera.worldToScreen(_target, size.toSize2D())?.toOffset();
     final profile = _optics;
     if (eye == null || target == null || profile == null) return target;
     return VrLensWarpMath.displayEyePoint(
@@ -382,8 +383,9 @@ void paintVrWorldHandLaser(
   final eyeSize = mono ? size : Size(size.width * .5, size.height);
   void paintEye(StereoEye? eye, double dx) {
     final camera = eye == null ? rig.centerCamera() : rig.eyeCamera(eye);
-    final a = camera.worldToScreen(start, eyeSize);
-    final b = camera.worldToScreen(target, eyeSize);
+    final eyeSize2D = eyeSize.toSize2D();
+    final a = camera.worldToScreen(start, eyeSize2D)?.toOffset();
+    final b = camera.worldToScreen(target, eyeSize2D)?.toOffset();
     if (a == null || b == null) return;
     canvas.save();
     canvas.translate(dx, 0);

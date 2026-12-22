@@ -73,7 +73,7 @@ class VrWorldPanelOptics {
       world - rig.eyeCenter,
       forward,
       up,
-      up.cross(forward)..normalize(),
+      rig.screenRight,
       rig,
       _focal(rig),
     );
@@ -105,7 +105,7 @@ class VrWorldPanelOptics {
     final center = vm.Vector3(m[12], m[13], m[14])..sub(rig.eyeCenter);
     final half = vm.Vector3(m[0], m[1], m[2])..scale(width * .5);
     final forward = rig.forward, up = rig.up;
-    final right = up.cross(forward)..normalize(), f = _focal(rig);
+    final right = rig.screenRight, f = _focal(rig);
     final a = _project(center - half, forward, up, right, rig, f);
     final b = _project(center + half, forward, up, right, rig, f);
     if (a == null || b == null) return 0;

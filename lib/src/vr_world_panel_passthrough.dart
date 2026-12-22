@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_scene/scene.dart' show SizeToSize2D;
 import 'package:vector_math/vector_math.dart' as vm;
 
 import 'stereo_head_rig.dart';
@@ -147,7 +148,8 @@ Path vrWorldCameraMask(
   final bottom = -panelHeight * .5;
   final top = -bottom + VrWorldPanelHost.handleHeight;
   for (final eye in StereoEye.values) {
-    final transform = rig.eyeCamera(eye).getViewTransform(eyeSize) * model;
+    final transform =
+        rig.eyeCamera(eye).getViewTransform(eyeSize.toSize2D()) * model;
     var poly = [
       for (final p in [
         (-halfW, bottom),

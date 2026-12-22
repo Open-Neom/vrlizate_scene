@@ -1395,8 +1395,8 @@ core.Geometry _quad(double width, double height) => core.Geometry(
     vm.Vector3(-width / 2, height / 2, 0),
   ],
   normals: List.generate(4, (_) => vm.Vector3(0, 0, 1)),
-  // Same horizontal convention as VrTextLabel: screen right is world -X.
-  uvs: [vm.Vector2(1, 1), vm.Vector2(0, 1), vm.Vector2(0, 0), vm.Vector2(1, 0)],
+  // Right-handed +X screen-right convention: -w/2 -> u=0 (left), +w/2 -> u=1.
+  uvs: [vm.Vector2(0, 1), vm.Vector2(1, 1), vm.Vector2(1, 0), vm.Vector2(0, 0)],
   indices: [0, 1, 2, 0, 2, 3],
 );
 

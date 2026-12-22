@@ -101,7 +101,10 @@ void main() {
             final corner = local(x * (VrWorldPanelHost.width + .018) / 2, y);
             expect(
               margin.contains(
-                rig.eyeCamera(eye).worldToScreen(corner, s25Eye)!,
+                rig
+                    .eyeCamera(eye)
+                    .worldToScreen(corner, s25Eye.toSize2D())!
+                    .toOffset(),
               ),
               isTrue,
               reason:
@@ -111,29 +114,29 @@ void main() {
         }
       }
       final target = local(VrWorldPanelHost.width * .25, 0);
-      expect(panel.hitTest(ray(target))!.uv.dx, closeTo(.25, .001));
+      expect(panel.hitTest(ray(target))!.uv.dx, closeTo(.75, .001));
       expect(panel.hitTest(ray(target))!.uv.dy, closeTo(.5, .001));
       final behind = vm.Ray.originDirection(
         local(.2, 0, -.10),
         vm.Vector3(0, 0, 1),
       );
       expect(panel.hitTest(behind), isNull);
-      const eyeSize = Size(500, 600);
+      const eyeSize = Size2D(500, 600);
       final left = rig
           .eyeCamera(StereoEye.left)
           .worldToScreen(target, eyeSize)!;
       final right = rig
           .eyeCamera(StereoEye.right)
           .worldToScreen(target, eyeSize)!;
-      expect((left.dx - right.dx).abs(), greaterThan(1));
-      expect((left.dy - right.dy).abs(), lessThan(.1));
+      expect((left.x - right.x).abs(), greaterThan(1));
+      expect((left.y - right.y).abs(), lessThan(.1));
       final originPose = node.globalTransform.clone();
       rig.bodyYaw = .13;
       rig.eyeCenter.x += .07;
       final shifted = rig
           .eyeCamera(StereoEye.right)
           .worldToScreen(target, eyeSize)!;
-      expect((shifted - right).distance, greaterThan(12));
+      expect((shifted - right).length, greaterThan(12));
       expect(node.globalTransform, originPose);
       rig.eyeCenter.x -= .07;
       rig.bodyYaw = 0;

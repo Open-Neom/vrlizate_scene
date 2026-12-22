@@ -233,10 +233,12 @@ class VrSceneInputController {
     final step = dt.clamp(0.0, 0.1);
     var lookYawDelta = 0.0;
     if (lookInputEnabled && (state.lookX != 0 || state.lookY != 0)) {
-      // Yaw is relative in the tracker, so the head rig keeps it. Pitch is
-      // absolute (gravity-referenced) there and would erase a stick delta on
+      // Yaw is relative in the tracker, so the head rig keeps it. In
+      // right-handed flutter_scene 0.25+, positive yaw turns toward +X
+      // (screen-right), matching +lookX directly. Pitch is absolute
+      // (gravity-referenced) in the tracker and would erase a stick delta on
       // the next sample; accumulate it as a composed body offset instead.
-      lookYawDelta = -state.lookX * 1.8 * step;
+      lookYawDelta = state.lookX * 1.8 * step;
       rig.rotate(lookYawDelta, 0);
       rig.bodyPitch =
           (rig.bodyPitch + VrStickLook.pitchDelta(state.lookY, step)).clamp(
@@ -248,7 +250,9 @@ class VrSceneInputController {
       stickX: state.moveX,
       stickY: state.moveY,
       atEdge: state.moveAtEdge,
-      heading: rig.bodyYaw,
+      // VrStickEdgeTurn uses positive-left heading; right-handed rig.bodyYaw
+      // is positive-right.
+      heading: -rig.bodyYaw,
       dt: step,
       enabled: locomotionEnabled && edgeTurnEnabled && state.edgeTurnEnabled,
       // Elevation remains independent of the left stick's target heading.
@@ -256,7 +260,7 @@ class VrSceneInputController {
       manualLook: lookInputEnabled && state.lookX.abs() > .015,
     );
     if (!locomotionEnabled) return lookYawDelta;
-    rig.bodyYaw += movement.yawDelta;
+    rig.bodyYaw -= movement.yawDelta;
     if (state.moveX == 0 && state.moveY == 0) return lookYawDelta;
     state.writeMovement(
       _movement,

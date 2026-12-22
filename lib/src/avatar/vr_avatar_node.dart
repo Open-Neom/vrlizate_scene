@@ -5,6 +5,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_avatar/vrlizate_avatar.dart';
 
 import '../vr_mesh_tangents.dart';
+import '../vr_pbr_definitions.dart';
 import 'vr_avatar_face_texture.dart';
 import 'vr_avatar_geometry.dart';
 import 'vr_avatar_motion_frame.dart';
@@ -40,7 +41,13 @@ class VrAvatarNode {
        _detail = detail {
     root.add(_sway);
     for (final surface in VrAvatarSurface.values) {
-      _materials[surface] = fs.PhysicallyBasedMaterial()
+      final definition = switch (surface) {
+        VrAvatarSurface.body || VrAvatarSurface.skin => VrPbrDefinitions.sheen,
+        VrAvatarSurface.hair ||
+        VrAvatarSurface.iris => VrPbrDefinitions.clearcoat,
+        _ => VrPbrDefinitions.standard,
+      };
+      _materials[surface] = fs.PhysicallyBasedMaterial(definition: definition)
         ..vertexColorWeight = 0
         ..metallicFactor = 0;
     }
@@ -362,7 +369,9 @@ class VrAvatarNode {
       );
       final faceTex = VrAvatarFaceTextureGenerator.buildTexture(_appearance);
       final skinLinear = vrAvatarLinearArgb(_appearance.skinToneArgb);
-      final headMat = fs.PhysicallyBasedMaterial()
+      final headMat = fs.PhysicallyBasedMaterial(
+          definition: VrPbrDefinitions.sheen,
+        )
         ..baseColorTexture = faceTex
         ..baseColorFactor = vm.Vector4(1.0, 1.0, 1.0, 1.0)
         ..metallicFactor = 0.0

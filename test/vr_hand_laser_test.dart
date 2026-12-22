@@ -3,9 +3,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart' show Size, Offset;
 import 'package:flutter_scene/scene.dart'
-    show Geometry, Mesh, Node, UnlitMaterial, raycastNode;
-// ignore: implementation_imports
-import 'package:flutter_scene/src/gpu/gpu.dart'
+    show Geometry, Mesh, Node, UnlitMaterial, VertexSpace, raycastNode;
+// ignore: depend_on_referenced_packages, implementation_imports
+import 'package:scene_core/src/gpu/gpu.dart'
     as gpu
     show IndexType, PrimitiveType;
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +43,8 @@ class _CpuTriangle extends Fake implements Geometry {
   ]);
   @override
   get localBounds => null;
+  @override
+  VertexSpace get vertexSpace => VertexSpace.model;
   @override
   get primitiveType => gpu.PrimitiveType.triangle;
   @override

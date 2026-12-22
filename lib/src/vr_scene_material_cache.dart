@@ -1,5 +1,7 @@
 import 'package:flutter_scene/scene.dart' as fs;
 
+import 'vr_pbr_definitions.dart';
+
 typedef _MaterialKey = (
   fs.Material,
   fs.TextureSource?,
@@ -80,7 +82,30 @@ final class VrSceneMaterialCache {
           ..displayReferred = original.displayReferred;
       }
       final physical = original as fs.PhysicallyBasedMaterial;
-      return fs.PhysicallyBasedMaterial()
+      final resolvedLightmap = lightmap ?? physical.lightmapTexture;
+      final features = <fs.PhysicallyBasedFeature>{
+        ...physical.definition.features,
+        fs.PhysicallyBasedFeature.normalMap,
+        if (physical.specularTexture != null ||
+            physical.specularColorTexture != null)
+          fs.PhysicallyBasedFeature.specularMap,
+        if (physical.clearcoat > 0) fs.PhysicallyBasedFeature.clearcoat,
+        if (resolvedLightmap != null) fs.PhysicallyBasedFeature.lightmap,
+        if (physical.sheenColor.x != 0 ||
+            physical.sheenColor.y != 0 ||
+            physical.sheenColor.z != 0)
+          fs.PhysicallyBasedFeature.sheen,
+        if (physical.transmission > 0) fs.PhysicallyBasedFeature.transmission,
+        if (physical.diffuseTransmission > 0)
+          fs.PhysicallyBasedFeature.diffuseTransmission,
+        if (physical.iridescence > 0) fs.PhysicallyBasedFeature.iridescence,
+        if (physical.anisotropy > 0) fs.PhysicallyBasedFeature.anisotropy,
+        if (physical.parallaxScale > 0)
+          fs.PhysicallyBasedFeature.parallaxOcclusion,
+      };
+      final cloned = fs.PhysicallyBasedMaterial(
+          definition: VrPbrDefinitions.forFeatures(features),
+        )
         ..name = physical.name
         ..environment = physical.environment
         ..baseColorFactor = physical.baseColorFactor.clone()
@@ -163,7 +188,7 @@ final class VrSceneMaterialCache {
         ..occlusionTextureTexCoord = occlusion == null
             ? physical.occlusionTextureTexCoord
             : 0
-        ..lightmapTexture = lightmap ?? physical.lightmapTexture
+        ..lightmapTexture = resolvedLightmap
         ..lightmapTextureTransform = lightmap == null
             ? transform(physical.lightmapTextureTransform)
             : fs.TextureTransform()
@@ -172,6 +197,30 @@ final class VrSceneMaterialCache {
             : 1
         ..lightmapIntensity = physical.lightmapIntensity
         ..lightmapRgbm = physical.lightmapRgbm;
+      if (features.contains(fs.PhysicallyBasedFeature.sheen)) {
+        cloned
+          ..sheenColor = physical.sheenColor.clone()
+          ..sheenRoughness = physical.sheenRoughness;
+      }
+      if (features.contains(fs.PhysicallyBasedFeature.diffuseTransmission)) {
+        cloned
+          ..diffuseTransmission = physical.diffuseTransmission
+          ..diffuseTransmissionColor =
+              physical.diffuseTransmissionColor.clone();
+      }
+      if (features.contains(fs.PhysicallyBasedFeature.transmission)) {
+        cloned.transmission = physical.transmission;
+      }
+      if (features.contains(fs.PhysicallyBasedFeature.iridescence)) {
+        cloned.iridescence = physical.iridescence;
+      }
+      if (features.contains(fs.PhysicallyBasedFeature.anisotropy)) {
+        cloned.anisotropy = physical.anisotropy;
+      }
+      if (features.contains(fs.PhysicallyBasedFeature.parallaxOcclusion)) {
+        cloned.parallaxScale = physical.parallaxScale;
+      }
+      return cloned;
     });
   }
 }

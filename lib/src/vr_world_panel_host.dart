@@ -2,7 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_scene/scene.dart' show Node, Scene;
+import 'package:flutter_scene/scene.dart'
+    show Node, OffsetToVector2, Scene, SizeToSize2D;
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate/vrlizate.dart'
     show
@@ -407,7 +408,7 @@ class VrWorldPanelHost {
         local.y > _activeHeight / 2 + handleHeight)
       return null;
     return (
-      uv: Offset(.5 - local.x / _activeWidth, .5 - local.y / _activeHeight),
+      uv: Offset(.5 + local.x / _activeWidth, .5 - local.y / _activeHeight),
       handle: local.y > _activeHeight / 2,
       distance: distance,
       world: world,
@@ -673,7 +674,7 @@ class VrWorldPanelHost {
     }
     if (mono) {
       final camera = rig.centerCamera();
-      final ray = camera.screenPointToRay(point, size);
+      final ray = camera.screenPointToRay(point.toVector2(), size.toSize2D());
       if (!ray.direction.length2.isFinite || ray.direction.length2 < 1e-12) {
         return null;
       }
@@ -704,7 +705,10 @@ class VrWorldPanelHost {
       return null;
     }
     final camera = rig.eyeCamera(left ? StereoEye.left : StereoEye.right);
-    final ray = camera.screenPointToRay(eyePoint, eyeSize);
+    final ray = camera.screenPointToRay(
+      eyePoint.toVector2(),
+      eyeSize.toSize2D(),
+    );
     if (!ray.direction.length2.isFinite || ray.direction.length2 < 1e-12) {
       return null;
     }
@@ -753,7 +757,7 @@ class VrWorldPanelHost {
     final uv = _stickUv;
     if (uv == null) return _visibleHit(ray);
     final target = _local.transformed3(
-      vm.Vector3((.5 - uv.dx) * _activeWidth, (.5 - uv.dy) * _activeHeight, 0),
+      vm.Vector3((uv.dx - .5) * _activeWidth, (.5 - uv.dy) * _activeHeight, 0),
     );
     final direction = target - rig.eyeCenter;
     if (direction.normalize() < .001) return null;

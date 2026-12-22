@@ -641,18 +641,14 @@ class VrSpatialTrackingController implements RotationTarget {
   }
 
   vm.Quaternion _eyeOrientation(VrSpatialPose pose) {
-    final q = (pose._orientation! * cameraToEyeRotation)..normalize();
-    // flutter_scene's screen-right is up.cross(forward), i.e. -X at rest.
-    // Reflect BOTH camera/world bases through M=diag(-1,1,1): R'=M R M.
-    // Conjugation for vector_math alone would mirror physical head movement.
-    return vm.Quaternion(q.x, -q.y, -q.z, q.w);
+    // Both ARCore and flutter_scene 0.25+ use right-handed +X right, +Y up,
+    // -Z forward, so active RH camera orientation maps directly with no X flip.
+    return (pose._orientation! * cameraToEyeRotation)..normalize();
   }
 
   vm.Vector3 _eyePosition(VrSpatialPose pose) {
-    final p =
-        pose._position! +
+    return pose._position! +
         _activeRotate(pose._orientation!, cameraToEyeTranslation);
-    return vm.Vector3(-p.x, p.y, p.z);
   }
 
   void _anchor(VrSpatialPose pose) {

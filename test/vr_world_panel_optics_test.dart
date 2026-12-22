@@ -53,10 +53,12 @@ void main() {
                     rig.forward * result.distance +
                     rig.screenRight * (x * result.scale) +
                     rig.up * (y * result.scale);
-                final p = rig.eyeCamera(eye).worldToScreen(point, eyeSize)!;
+                final p = rig
+                    .eyeCamera(eye)
+                    .worldToScreen(point, eyeSize.toSize2D())!;
                 expect(
                   crop.contains(
-                    Offset(p.dx / eyeSize.width, p.dy / eyeSize.height),
+                    Offset(p.x / eyeSize.width, p.y / eyeSize.height),
                   ),
                   true,
                 );
@@ -98,10 +100,12 @@ void main() {
       final widths = <double>[];
       for (final eye in StereoEye.values) {
         final camera = rig.eyeCamera(eye);
-        Offset edge(double x) => camera.worldToScreen(
-          pose.transformed3(vm.Vector3(x, 0, 0)),
-          eyeSize,
-        )!;
+        Offset edge(double x) => camera
+            .worldToScreen(
+              pose.transformed3(vm.Vector3(x, 0, 0)),
+              eyeSize.toSize2D(),
+            )!
+            .toOffset();
         widths.add((edge(.35) - edge(-.35)).distance * 2.625);
         final uv = edge(0);
         final left = eye == StereoEye.left;
@@ -174,8 +178,13 @@ void main() {
     // Mono 1D mode uses full viewport width & centerCamera() ray parity.
     final monoOptics = VrWorldPanelOptics()..update(viewport, 1, mono: true);
     expect(monoOptics.visible(center, rig, null), isTrue);
-    final screenPt = rig.centerCamera().worldToScreen(center, viewport)!;
-    final ray = rig.centerCamera().screenPointToRay(screenPt, viewport);
+    final screenPt = rig
+        .centerCamera()
+        .worldToScreen(center, viewport.toSize2D())!;
+    final ray = rig.centerCamera().screenPointToRay(
+      screenPt,
+      viewport.toSize2D(),
+    );
     ray.direction.normalize();
     final expectedDir = (center - rig.eyeCenter)..normalize();
     expect(ray.direction.dot(expectedDir), closeTo(1.0, 1e-4));

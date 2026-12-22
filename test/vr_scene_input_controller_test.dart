@@ -1,7 +1,6 @@
-import 'dart:ui' show Size;
 import 'dart:math' as math;
 
-import 'package:flutter_scene/scene.dart' show Node;
+import 'package:flutter_scene/scene.dart' show Node, Size2D;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/src/vr_scene_input_controller.dart';
@@ -46,7 +45,7 @@ void main() {
       frame(lookX: .2);
     }
     expect(rig.bodyYaw, yaw);
-    expect(rig.cameraRig.yaw, lessThan(-.4));
+    expect(rig.cameraRig.yaw, greaterThan(.4));
   });
 
   for (final source in [VrInputSource.remotePhone, VrInputSource.gamepad]) {
@@ -75,7 +74,7 @@ void main() {
         look(y);
         expect(rig.bodyPitch, 0);
       }
-      expect(rig.cameraRig.yaw, closeTo(-.9, 1e-6));
+      expect(rig.cameraRig.yaw, closeTo(.9, 1e-6));
       look(.0501);
       expect(
         rig.bodyPitch.abs(),
@@ -296,7 +295,7 @@ void main() {
       final camera = rig.eyeCamera(StereoEye.left);
       final before = camera.worldToScreen(
         vm.Vector3(0, 0, -1.8),
-        const Size(1000, 1000),
+        const Size2D(1000, 1000),
       )!;
       final input = VrSceneInputController(
         rig: rig,
@@ -314,9 +313,9 @@ void main() {
       input.update(.1);
       final after = camera.worldToScreen(
         vm.Vector3(rig.eyeCenter.x, 0, -1.8),
-        const Size(1000, 1000),
+        const Size2D(1000, 1000),
       )!;
-      expect(after.dx, greaterThan(before.dx));
+      expect(after.x, greaterThan(before.x));
       input.reset();
       final position = rig.eyeCenter.clone();
       input.handleEvent(
@@ -329,7 +328,7 @@ void main() {
       input.update(.1);
       expect(rig.eyeCenter, position);
       expect(rig.forward.dot(rig.screenRight), closeTo(0, .0001));
-      expect(rig.cameraRig.yaw, lessThan(0));
+      expect(rig.cameraRig.yaw, greaterThan(0));
       // Stick pitch is a composed body offset: the tracker's absolute head
       // pitch must not be able to erase it on the next sensor sample.
       expect(rig.cameraRig.pitch, 0);

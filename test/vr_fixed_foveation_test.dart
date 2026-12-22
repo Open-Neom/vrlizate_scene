@@ -1,7 +1,16 @@
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_scene/scene.dart'
-    show Camera, PerspectiveProjection, RenderTexture, RenderView;
+    show
+        Camera,
+        OffsetToVector2,
+        PerspectiveProjection,
+        Rect2DToRect,
+        RenderTexture,
+        RenderView,
+        Size2D,
+        SizeToSize2D,
+        Vector2ToOffset;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_scene/vrlizate_scene.dart';
@@ -47,8 +56,10 @@ void main() {
           center.viewport!.height / eye.viewport!.height,
           closeTo(0.6, 1e-9),
         );
-        expect(eye.viewport!.contains(center.viewport!.topLeft), isTrue);
-        expect(eye.viewport!.contains(center.viewport!.bottomRight), isTrue);
+        final eyeRect = eye.viewport!.toRect();
+        final centerRect = center.viewport!.toRect();
+        expect(eyeRect.contains(centerRect.topLeft), isTrue);
+        expect(eyeRect.contains(centerRect.bottomRight), isTrue);
         expect(background.target, isNull);
         expect(center.target, isNull);
       }
@@ -89,7 +100,10 @@ void main() {
                       uv.dx * area.width,
                       uv.dy * area.height,
                     );
-                    final ray = eye.camera.screenPointToRay(local, area.size);
+                    final ray = eye.camera.screenPointToRay(
+                      local.toVector2(),
+                      area.size.toSize2D(),
+                    );
                     for (final distance in [0.5, 2.0, 30.0]) {
                       final world =
                           ray.origin + ray.direction.normalized() * distance;
@@ -152,7 +166,7 @@ void main() {
           eye.viewport!.left + eye.viewport!.width * centers[i].dx,
           eye.viewport!.top + eye.viewport!.height * centers[i].dy,
         );
-        _expectOffsetClose(center.viewport!.center, expectedCenter);
+        _expectOffsetClose(center.viewport!.center.toOffset(), expectedCenter);
         _expectOffsetClose(
           _screenPosition(center, rig.convergencePoint!, viewportSize),
           _screenPosition(eye, rig.convergencePoint!, viewportSize),
@@ -263,10 +277,13 @@ void main() {
           final originalLocal =
               local + centerArea.topLeft - originalArea.topLeft;
           final expected = eye.camera.screenPointToRay(
-            originalLocal,
-            originalArea.size,
+            originalLocal.toVector2(),
+            originalArea.size.toSize2D(),
           );
-          final actual = center.camera.screenPointToRay(local, centerArea.size);
+          final actual = center.camera.screenPointToRay(
+            local.toVector2(),
+            centerArea.size.toSize2D(),
+          );
           expect(actual.origin.distanceTo(expected.origin), lessThan(1e-6));
           expect(
             actual.direction.normalized().distanceTo(
@@ -286,8 +303,9 @@ void main() {
         final viewports = eyes.map((view) => view.viewport).toList();
         final matrices = eyes
             .map(
-              (view) =>
-                  view.camera.getViewTransform(const Size(1200, 1080)).clone(),
+              (view) => view.camera
+                  .getViewTransform(const Size2D(1200, 1080))
+                  .clone(),
             )
             .toList();
         eyes[0].layerMask = 5;
@@ -300,7 +318,7 @@ void main() {
           expect(eyes[i].renderScale, isNull);
           expect(eyes[i].order, 0);
           expect(
-            eyes[i].camera.getViewTransform(const Size(1200, 1080)).storage,
+            eyes[i].camera.getViewTransform(const Size2D(1200, 1080)).storage,
             orderedEquals(matrices[i].storage),
           );
           for (final view in _viewsForEye(views, eyes[i])) {
@@ -395,7 +413,7 @@ List<RenderView> _viewsForEye(List<RenderView> views, RenderView eye) => [
 ];
 
 Rect _viewArea(RenderView view, Size size) {
-  final viewport = view.viewport ?? const Rect.fromLTWH(0, 0, 1, 1);
+  final viewport = view.viewport?.toRect() ?? const Rect.fromLTWH(0, 0, 1, 1);
   return Rect.fromLTWH(
     viewport.left * size.width,
     viewport.top * size.height,
@@ -413,18 +431,19 @@ Offset _screenPosition(
   final area = _viewArea(view, size);
   final Camera camera = view.camera;
   if (pixelRatio == null) {
-    return camera.worldToScreen(world, area.size)! + area.topLeft;
+    return camera.worldToScreen(world, area.size.toSize2D())!.toOffset() +
+        area.topLeft;
   }
   // Match flutter_scene's real ceil-rounded physical render-target dimensions.
   final scale = pixelRatio * (view.renderScale ?? 1.0);
-  final rasterSize = Size(
+  final rasterSize = Size2D(
     (area.width * scale).ceilToDouble(),
     (area.height * scale).ceilToDouble(),
   );
   final pixel = camera.worldToScreen(world, rasterSize)!;
   return Offset(
-    area.left + pixel.dx * area.width / rasterSize.width,
-    area.top + pixel.dy * area.height / rasterSize.height,
+    area.left + pixel.x * area.width / rasterSize.width,
+    area.top + pixel.y * area.height / rasterSize.height,
   );
 }
 

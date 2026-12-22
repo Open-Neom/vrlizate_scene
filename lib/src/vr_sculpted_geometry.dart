@@ -2,7 +2,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter_scene/scene.dart';
+import 'package:flutter_scene/scene.dart' hide LatheGeometry;
 import 'package:vector_math/vector_math.dart' as vm;
 import 'package:vrlizate_widgets/vrlizate_widgets.dart'
     show VrBeveledBoxArrays, VrBeveledBoxGeometry;

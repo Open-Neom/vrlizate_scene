@@ -6,6 +6,7 @@ import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
 import 'pbr_texture_library.dart';
+import 'vr_pbr_definitions.dart';
 import 'pbr_texture_synth.dart';
 import 'vr_mesh_tangents.dart';
 
@@ -1325,12 +1326,18 @@ final class VrMonumentBlueprint {
       final material = batch.createMaterial();
       final lower = batch.name.toLowerCase();
       if (lower.contains('glass')) {
+        VrPbrDefinitions.ensureFeatures(material, const {
+          PhysicallyBasedFeature.clearcoat,
+        });
         material
           ..clearcoat = 0.72
           ..clearcoatRoughness = 0.08;
       } else if (lower.contains('velvet') ||
           lower.contains('curtain') ||
           lower.contains('fabric')) {
+        VrPbrDefinitions.ensureFeatures(material, const {
+          PhysicallyBasedFeature.sheen,
+        });
         material
           ..sheenColor = vm.Vector4(
             (batch.baseColor.r * 1.15).clamp(0.0, 1.0),

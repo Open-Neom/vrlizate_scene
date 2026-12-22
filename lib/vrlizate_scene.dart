@@ -84,6 +84,7 @@ export 'src/vr_spatial_photo_mesh_builder.dart';
 export 'src/vr_sculpted_geometry.dart';
 export 'src/vr_mesh_tangents.dart';
 export 'src/vr_scene_mesh_batch.dart';
+export 'src/vr_pbr_definitions.dart';
 export 'src/vr_scene_material_cache.dart';
 export 'src/vr_contact_shadow.dart';
 export 'src/vr_directional_shadows.dart';
