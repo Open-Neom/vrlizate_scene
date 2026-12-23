@@ -176,6 +176,7 @@ class VrWorldPanelHost {
   bool _grabbing = false;
   bool _directGrab = false;
   double _grabDistance = 0;
+  double? _monoDragDepth;
   final _grabOffset = vm.Vector3.zero();
   double _depthAxis = 0;
   final _sticks = VrSpatialInputState();
@@ -229,6 +230,7 @@ class VrWorldPanelHost {
     bool modal = true,
     double? widthMeters,
     double? heightMeters,
+    double? preferredDistanceMeters,
     double rightOffsetMeters = 0.0,
     double? verticalOffsetMeters,
     vm.Vector3? preservePosition,
@@ -241,6 +243,7 @@ class VrWorldPanelHost {
     withinReach: withinReach ?? _nearHand,
     widthMeters: widthMeters,
     heightMeters: heightMeters,
+    preferredDistanceMeters: preferredDistanceMeters,
     rightOffsetMeters: rightOffsetMeters,
     verticalOffsetMeters: verticalOffsetMeters,
     preservePosition: preservePosition,
@@ -267,6 +270,7 @@ class VrWorldPanelHost {
     bool withinReach = false,
     double? widthMeters,
     double? heightMeters,
+    double? preferredDistanceMeters,
     double rightOffsetMeters = 0.0,
     double? verticalOffsetMeters,
     vm.Vector3? preservePosition,
@@ -294,12 +298,18 @@ class VrWorldPanelHost {
             profile: viewerProfile?.call(),
             lens: activeLensProfile,
           );
+    final effectiveDistance =
+        (!notice &&
+            preferredDistanceMeters != null &&
+            preferredDistanceMeters.isFinite)
+        ? math.max(placement.distance, preferredDistanceMeters.clamp(.55, 2.60))
+        : placement.distance;
     _scale = placement.scale;
     _qualityAge = _sampleElapsed = 0;
     final pixels = _optics.projectedWidth(
       rig,
       physicalWidth,
-      placement.distance,
+      effectiveDistance,
     );
     // Aim for a 13 pixel em at 10 logical units in a 736-wide catalog.
     _readingScale = pixels > 0 ? (1.3 * 736 / pixels).clamp(1.0, 1.35) : 1;
@@ -321,7 +331,7 @@ class VrWorldPanelHost {
       title: id,
       viewerEye: rig.eyeCenter,
       viewerForward: rig.forward,
-      distanceMeters: placement.distance,
+      distanceMeters: effectiveDistance,
       widthMeters: physicalWidth,
       heightMeters: _activeHeight * _scale,
     );
@@ -356,6 +366,7 @@ class VrWorldPanelHost {
     _closed = null;
     _owner = null;
     _grabbing = false;
+    _monoDragDepth = null;
     _depthAxis = 0;
     _sticks.reset();
     _stickUv = null;
@@ -489,6 +500,7 @@ class VrWorldPanelHost {
   void _releaseGrab() {
     _owner = null;
     _grabbing = _gripHeld = _followingPointer = false;
+    _monoDragDepth = null;
     _depthAxis = 0;
     _sticks.reset();
     _surface?.setGrabbed(false);
@@ -739,6 +751,14 @@ class VrWorldPanelHost {
     final hit = hitTest(ray);
     if (hit == null || !hit.handle) return false;
     _startGrab(3, hit, direct: false, anchor: hit.world);
+    if (mono) {
+      final forwardDepth = (hit.world - rig.eyeCenter).dot(rig.forward);
+      _monoDragDepth = forwardDepth.isFinite
+          ? forwardDepth.clamp(.55, 3.0)
+          : _grabDistance.clamp(.55, 3.0);
+    } else {
+      _monoDragDepth = null;
+    }
     return true;
   }
 
@@ -746,6 +766,14 @@ class VrWorldPanelHost {
     if (!_grabbing || _owner != 3) return;
     final ray = _viewportRay(point, size, mono: mono);
     if (ray == null) return;
+    if (mono && _monoDragDepth != null) {
+      final denom = ray.direction.dot(rig.forward);
+      if (denom > .25) {
+        final t = (_monoDragDepth! / denom).clamp(.55, 3.2);
+        _drag(ray.origin + ray.direction * t);
+        return;
+      }
+    }
     _drag(ray.origin + ray.direction * _grabDistance);
   }
 
